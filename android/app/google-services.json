@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "618938589052",
+    "project_id": "tusgo-8673e",
+    "storage_bucket": "tusgo-8673e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:618938589052:android:1e42fc945afc5982964ef9",
+        "android_client_info": {
+          "package_name": "com.example.tusgo_v2"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAI0m5hfjqoOn6KRhsds6Y-hBSmpvtw860"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../services/auth_service.dart';
 import '../../data/mock_orders.dart';
 import '../auth/login_screen.dart';
 
@@ -12,9 +13,40 @@ class CustomerProfileScreen extends StatefulWidget {
 }
 
 class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
-  final nameController = TextEditingController(text: 'TusGo хэрэглэгч');
-  final phoneController = TextEditingController(text: '99112233');
-  final emailController = TextEditingController(text: 'customer@tusgo.mn');
+  final nameController = TextEditingController();
+  final phoneController = TextEditingController();
+  final emailController = TextEditingController();
+
+  bool isLoading = true;
+  bool isSaving = false;
+  String? loadError;
+
+  Future<void> loadProfile() async {
+    setState(() {
+      isLoading = true;
+      loadError = null;
+    });
+    try {
+      final user = await AuthService.instance.getCurrentUserData();
+      if (!mounted) return;
+      if (user == null || !user.isCustomer) {
+        throw StateError('Хэрэглэгчийн эрх буруу байна');
+      }
+      nameController.text = user.name;
+      phoneController.text = user.phone;
+      emailController.text = user.email;
+    } catch (e) {
+      if (mounted) setState(() => loadError = 'Профайл авах боломжгүй байна.');
+    } finally {
+      if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    loadProfile();
+  }
 
   @override
   void dispose() {
@@ -24,37 +56,73 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     super.dispose();
   }
 
-  // Одоогийн validation болон хадгалах ажиллагааг хэвээр үлдээсэн.
-  void saveProfile() {
-    if (nameController.text.trim().isEmpty ||
-        !RegExp(r'^\d{8}$').hasMatch(phoneController.text.trim()) ||
-        !emailController.text.contains('@')) {
+  Future<void> saveProfile() async {
+    if (isSaving || isLoading || loadError != null) return;
+    final name = nameController.text.trim();
+    final phone = phoneController.text.trim();
+    if (name.isEmpty || !RegExp(r'^\d{8}$').hasMatch(phone)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Мэдээллээ зөв оруулна уу.')),
+        const SnackBar(content: Text('Нэр болон 8 оронтой утсаа шалгана уу.')),
       );
       return;
     }
+    setState(() => isSaving = true);
+    try {
+      await AuthService.instance.updateProfile(name: name, phone: phone);
+      if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Профайл хадгалагдлаа.'),
-        backgroundColor: AppColors.success,
-      ),
-    );
-
-    setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Профайл хадгалагдлаа.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Хадгалах үед алдаа гарлаа.')),
+      );
+    } finally {
+      if (mounted) setState(() => isSaving = false);
+    }
   }
 
-  void logout() {
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (route) => false,
-    );
+  Future<void> logout() async {
+    if (isSaving) return;
+    try {
+      await AuthService.instance.logout();
+      if (!mounted) return;
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+        (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Гарах үед алдаа гарлаа.')));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (isLoading) return const Center(child: CircularProgressIndicator());
+    if (loadError != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(loadError!),
+            TextButton(
+              onPressed: loadProfile,
+              child: const Text('Дахин оролдох'),
+            ),
+            TextButton(onPressed: logout, child: const Text('Гарах')),
+          ],
+        ),
+      );
+    }
     return AnimatedBuilder(
       animation: MockOrders.instance,
       builder: (context, _) {
@@ -476,6 +544,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   }) {
     return TextField(
       controller: controller,
+      readOnly: controller == emailController || isSaving,
       keyboardType: keyboardType,
       maxLength: maxLength,
       decoration: InputDecoration(
@@ -522,7 +591,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: saveProfile,
+          onTap: isSaving ? null : saveProfile,
           borderRadius: BorderRadius.circular(17),
           child: const Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -550,7 +619,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     return SizedBox(
       height: 54,
       child: OutlinedButton.icon(
-        onPressed: logout,
+        onPressed: isSaving ? null : logout,
         icon: const Icon(Icons.logout_rounded),
         label: const Text(
           'Гарах',

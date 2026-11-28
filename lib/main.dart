@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+
+import 'firebase_options.dart';
 
 import 'core/theme/app_theme.dart';
 
@@ -7,10 +10,15 @@ import 'data/mock_notifications.dart';
 import 'data/mock_provider.dart';
 import 'data/mock_services.dart';
 
-import 'screens/welcome/welcome_screen.dart';
+import 'screens/auth/auth_gate.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Firebase initialization
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+
+  debugPrint('Firebase initialized successfully!');
 
   // Захиалгуудыг сэргээх
   await MockOrders.instance.loadOrders();
@@ -21,8 +29,8 @@ Future<void> main() async {
   // Provider-ийн мэдээллийг сэргээх
   await MockProvider.instance.loadProvider();
 
-  // Admin-ийн үйлчилгээний тохиргоог сэргээх
-  await MockServices.instance.loadServices();
+  // Firestore үйлчилгээний Realtime listener
+  MockServices.instance.initialize();
 
   // Аппыг ажиллуулах
   runApp(const TusGoApp());
@@ -37,7 +45,7 @@ class TusGoApp extends StatelessWidget {
       title: 'TusGo',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
-      home: const WelcomeScreen(),
+      home: const AuthGate(),
     );
   }
 }

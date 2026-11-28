@@ -1,69 +1,128 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/service_item.dart';
+import '../services/service_repository.dart';
 
 class MockServices extends ChangeNotifier {
   MockServices._();
 
   static final MockServices instance = MockServices._();
 
-  static const String _storageKey = 'tusgo_services_v1';
+  final ServiceRepository _repository = ServiceRepository.instance;
 
-  // Admin идэвхгүй болгосон үйлчилгээний ID-нууд
-  final Set<String> _disabledIds = {};
+  StreamSubscription<User?>? _authSubscription;
 
-  // Local Storage-оос үйлчилгээний тохиргоог сэргээх
-  Future<void> loadServices() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedData = prefs.getString(_storageKey);
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
+  _servicesSubscription;
 
-      // Анх удаа ажиллаж байвал бүх үйлчилгээ идэвхтэй
-      if (savedData == null) {
-        return;
-      }
+  final Map<String, bool> _serviceStates = {};
 
-      final decoded = jsonDecode(savedData) as List<dynamic>;
+  bool _isLoading = false;
+  bool _isReady = false;
+  String? _error;
+  int _sessionVersion = 0;
 
-      _disabledIds
-        ..clear()
-        ..addAll(decoded.cast<String>());
+  bool get isLoading => _isLoading;
+  bool get isReady => _isReady;
+  String? get error => _error;
 
-      notifyListeners();
-    } catch (error) {
-      debugPrint('Үйлчилгээний тохиргоо сэргээхэд алдаа гарлаа: $error');
-    }
+  // Firebase Authentication төлөвийг хянах
+  void initialize() {
+    debugPrint('SERVICE: Initialize started');
+
+    if (_authSubscription != null) return;
+
+    _authSubscription = FirebaseAuth.instance.authStateChanges().listen(
+      (user) {
+        debugPrint('SERVICE: Auth state changed');
+        debugPrint('SERVICE: User UID = ${user?.uid}');
+
+        _handleAuthChange(user);
+      },
+      onError: (Object error) {
+        debugPrint('SERVICE: Auth error = $error');
+      },
+    );
   }
 
-  // Идэвхгүй үйлчилгээний ID-нуудыг хадгалах
-  Future<void> saveServices() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
+  // Нэвтрэх болон гарах үед ажиллана
+  Future<void> _handleAuthChange(User? user) async {
+    final version = ++_sessionVersion;
 
-      final encoded = jsonEncode(_disabledIds.toList());
+    final previousSubscription = _servicesSubscription;
+    _servicesSubscription = null;
 
-      final success = await prefs.setString(_storageKey, encoded);
+    _serviceStates.clear();
+    _isReady = false;
+    _isLoading = user != null;
+    _error = null;
 
-      if (!success) {
-        debugPrint('Үйлчилгээний тохиргоог хадгалж чадсангүй.');
-      }
-    } catch (error) {
-      debugPrint('Үйлчилгээний тохиргоо хадгалахад алдаа гарлаа: $error');
-    }
-  }
-
-  // UI-г шинэчилж, өгөгдлийг хадгалах
-  void _notifyAndSave() {
     notifyListeners();
-    saveServices();
+
+    await previousSubscription?.cancel();
+
+    if (version != _sessionVersion) return;
+
+    // Хэрэглэгч гарахад listener зогсоно
+    if (user == null) return;
+
+    debugPrint('SERVICE: Firestore listener started');
+    // Firestore Realtime listener
+
+    _servicesSubscription = _repository.watchServices().listen(
+      (snapshot) {
+        if (version != _sessionVersion) return;
+
+        _serviceStates.clear();
+
+        for (final doc in snapshot.docs) {
+          final data = doc.data();
+
+          _serviceStates[doc.id] = data['isActive'] == true;
+        }
+
+        _isLoading = false;
+        _isReady = true;
+        _error = null;
+
+        notifyListeners();
+
+        debugPrint(
+          'Firestore services loaded: '
+          '${snapshot.docs.length}',
+        );
+      },
+      onError: (Object error) {
+        if (version != _sessionVersion) return;
+
+        _serviceStates.clear();
+        _isLoading = false;
+        _isReady = false;
+        _error = error.toString();
+
+        debugPrint('Firestore services error: $error');
+
+        notifyListeners();
+      },
+    );
+  }
+
+  // Дахин мэдээлэл ачаалах
+  Future<void> loadServices() async {
+    initialize();
+
+    await _handleAuthChange(FirebaseAuth.instance.currentUser);
   }
 
   // Үйлчилгээ идэвхтэй эсэх
   bool isActive(String serviceId) {
-    return !_disabledIds.contains(serviceId);
+    if (!_isReady) return false;
+
+    return _serviceStates[serviceId] == true;
   }
 
   // Идэвхтэй үйлчилгээний жагсаалт
@@ -76,14 +135,25 @@ class MockServices extends ChangeNotifier {
   // Идэвхтэй үйлчилгээний тоо
   int get activeCount => activeServices.length;
 
-  // Admin үйлчилгээ идэвхжүүлэх / идэвхгүй болгох
-  void setActive(String serviceId, bool active) {
-    if (active) {
-      _disabledIds.remove(serviceId);
-    } else {
-      _disabledIds.add(serviceId);
+  // Admin үйлчилгээний төлөв өөрчлөх
+  Future<void> setActive(String serviceId, bool active) async {
+    if (!_isReady) {
+      throw StateError('Үйлчилгээний мэдээлэл ачаалагдаагүй байна.');
     }
 
-    _notifyAndSave();
+    if (!_serviceStates.containsKey(serviceId)) {
+      throw StateError('Үйлчилгээ олдсонгүй.');
+    }
+
+    await _repository.setActive(serviceId, active);
+  }
+
+  @override
+  void dispose() {
+    _sessionVersion++;
+    _authSubscription?.cancel();
+    _servicesSubscription?.cancel();
+
+    super.dispose();
   }
 }

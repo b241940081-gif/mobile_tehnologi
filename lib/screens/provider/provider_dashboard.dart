@@ -15,6 +15,7 @@ import 'provider_services_screen.dart';
 import 'provider_orders_screen.dart';
 import '../../data/mock_notifications.dart';
 import '../notifications/notifications_screen.dart';
+import '../../services/auth_service.dart';
 
 class ProviderDashboard extends StatefulWidget {
   const ProviderDashboard({super.key});
@@ -163,12 +164,27 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
     );
   }
 
-  void logout() {
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (route) => false,
-    );
+  Future<void> logout() async {
+    try {
+      await AuthService.instance.logout();
+
+      if (!mounted) return;
+
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+        (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Гарах үед алдаа гарлаа.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   @override

@@ -20,6 +20,7 @@ class _ProviderProfileScreenState extends State<ProviderProfileScreen> {
   static const background = Color(0xFFF2F9FF);
   static const border = Color(0xFFDDEAF5);
 
+  bool _fieldsReady = false;
   late final TextEditingController nameController;
   late final TextEditingController phoneController;
   late final TextEditingController descriptionController;
@@ -40,7 +41,10 @@ class _ProviderProfileScreenState extends State<ProviderProfileScreen> {
     super.dispose();
   }
 
-  void saveProfile() {
+  bool _busy = false;
+
+  Future<void> saveProfile() async {
+    if (_busy) return;
     final name = nameController.text.trim();
     final phone = phoneController.text.trim();
 
@@ -53,35 +57,41 @@ class _ProviderProfileScreenState extends State<ProviderProfileScreen> {
       return;
     }
 
-    provider.updateProfile(
-      newName: name,
-      newPhone: phone,
-      newDescription: descriptionController.text.trim(),
-    );
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Профайл амжилттай хадгалагдлаа.'),
-        backgroundColor: Color(0xFF16A34A),
-      ),
-    );
+    setState(() => _busy = true);
+    try {
+      await provider.updateProfile(
+        newName: name,
+        newPhone: phone,
+        newDescription: descriptionController.text.trim(),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Профайл амжилттай хадгалагдлаа.')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Хадгалах үед алдаа: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
-  void toggleProviderService(ServiceItem service) {
-    if (!MockServices.instance.isActive(service.id)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Энэ үйлчилгээг Admin идэвхгүй болгосон тул '
-            'одоогоор сонгох боломжгүй.',
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
+  Future<void> toggleProviderService(ServiceItem service) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await provider.toggleService(service.id);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Сонголт хадгалахад алдаа: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-
-    provider.toggleService(service.id);
   }
 
   @override
@@ -89,6 +99,23 @@ class _ProviderProfileScreenState extends State<ProviderProfileScreen> {
     return AnimatedBuilder(
       animation: Listenable.merge([provider, MockServices.instance]),
       builder: (context, _) {
+        if (!provider.isReady) {
+          if (provider.error != null) {
+            return Center(
+              child: TextButton(
+                onPressed: provider.retry,
+                child: const Text('Алдаа гарлаа. Дахин оролдох'),
+              ),
+            );
+          }
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (!_fieldsReady) {
+          nameController.text = provider.name;
+          phoneController.text = provider.phone;
+          descriptionController.text = provider.description;
+          _fieldsReady = true;
+        }
         return ColoredBox(
           color: background,
           child: Center(
@@ -131,7 +158,7 @@ class _ProviderProfileScreenState extends State<ProviderProfileScreen> {
                       ],
                     ),
                     child: ElevatedButton.icon(
-                      onPressed: saveProfile,
+                      onPressed: _busy ? null : saveProfile,
                       icon: const Icon(Icons.save_outlined),
                       label: const Text(
                         'Профайл хадгалах',
@@ -503,7 +530,9 @@ class _ProviderProfileScreenState extends State<ProviderProfileScreen> {
       borderRadius: BorderRadius.circular(19),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: isActive ? () => toggleProviderService(service) : null,
+        onTap: !_busy && (isActive || selected)
+            ? () => toggleProviderService(service)
+            : null,
         child: Container(
           decoration: BoxDecoration(
             color: Colors.white,

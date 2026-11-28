@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+import '../../services/auth_service.dart';
 
 import '../../core/theme/app_colors.dart';
 
-import '../customer/home_screen.dart';
-import '../provider/provider_dashboard.dart';
-import '../admin/admin_dashboard.dart';
+import 'auth_gate.dart';
 
 import 'register_screen.dart';
 
@@ -22,6 +23,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   String role = 'customer';
   bool showPassword = false;
+  bool isLoading = false;
 
   @override
   void dispose() {
@@ -30,30 +32,74 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  // Өмнөх нэвтрэх логикийг хэвээр хадгалсан.
-  void login() {
-    if (!formKey.currentState!.validate()) return;
+  Future<void> login() async {
+    if (isLoading || !formKey.currentState!.validate()) return;
 
-    Widget destination;
+    final selectedRole = role;
 
-    switch (role) {
-      case 'customer':
-        destination = const HomeScreen();
-        break;
-      case 'provider':
-        destination = const ProviderDashboard();
-        break;
-      case 'admin':
-        destination = const AdminDashboard();
-        break;
-      default:
+    setState(() => isLoading = true);
+
+    try {
+      final user = await AuthService.instance.login(
+        email: email.text.trim(),
+        password: password.text,
+      );
+
+      if (!mounted || user.role != selectedRole) {
+        await AuthService.instance.logout();
+
+        if (mounted) {
+          _showError('Сонгосон эрх таны бүртгэлтэй тохирохгүй байна.');
+        }
+
         return;
-    }
+      }
 
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (_) => destination),
-      (route) => false,
+      if (!mounted) return;
+
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const AuthGate()),
+        (route) => false,
+      );
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+
+      final message = switch (e.code) {
+        'invalid-credential' ||
+        'wrong-password' ||
+        'user-not-found' => 'И-мэйл эсвэл нууц үг буруу байна.',
+
+        'invalid-email' => 'И-мэйл хаяг буруу байна.',
+
+        'user-disabled' => 'Таны бүртгэл идэвхгүй байна.',
+
+        'too-many-requests' => 'Олон удаа оролдлоо. Түр хүлээнэ үү.',
+
+        'network-request-failed' => 'Интернэт холболтоо шалгана уу.',
+
+        'operation-not-allowed' => 'Нэвтрэх арга идэвхгүй байна.',
+
+        _ => 'Нэвтрэхэд алдаа гарлаа.',
+      };
+
+      _showError(message);
+    } catch (e) {
+      debugPrint('Login error: $e');
+
+      if (mounted) {
+        _showError('Хэрэглэгчийн мэдээлэл авахад алдаа гарлаа.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => isLoading = false);
+      }
+    }
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red),
     );
   }
 
@@ -236,6 +282,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 9),
             TextFormField(
               controller: email,
+              enabled: !isLoading,
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
               decoration: _inputDecoration(
@@ -263,6 +310,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 9),
             TextFormField(
               controller: password,
+              enabled: !isLoading,
               obscureText: !showPassword,
               textInputAction: TextInputAction.done,
               onFieldSubmitted: (_) => login(),
@@ -307,12 +355,16 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
                 TextButton(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const RegisterScreen()),
-                    );
-                  },
+                  onPressed: isLoading
+                      ? null
+                      : () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const RegisterScreen(),
+                            ),
+                          );
+                        },
                   child: const Text(
                     'Бүртгүүлэх',
                     style: TextStyle(
@@ -353,11 +405,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
     return Expanded(
       child: InkWell(
-        onTap: () {
-          setState(() {
-            role = value;
-          });
-        },
+        onTap: isLoading
+            ? null
+            : () {
+                setState(() {
+                  role = value;
+                });
+              },
         borderRadius: BorderRadius.circular(13),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
@@ -446,23 +500,38 @@ class _LoginScreenState extends State<LoginScreen> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: login,
+          onTap: isLoading ? null : login,
           borderRadius: BorderRadius.circular(17),
-          child: const Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                'Нэвтрэх',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
+          child: isLoading
+              ? const Center(
+                  child: SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2.5,
+                    ),
+                  ),
+                )
+              : const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      'Нэвтрэх',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    SizedBox(width: 10),
+                    Icon(
+                      Icons.arrow_forward_rounded,
+                      color: Colors.white,
+                      size: 21,
+                    ),
+                  ],
                 ),
-              ),
-              SizedBox(width: 10),
-              Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 21),
-            ],
-          ),
         ),
       ),
     );

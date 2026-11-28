@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/auth_service.dart';
 import '../../data/mock_orders.dart';
 import '../auth/login_screen.dart';
 import 'admin_feedback_screen.dart';
@@ -49,12 +50,21 @@ class AdminDashboard extends StatelessWidget {
             tooltip: 'Гарах',
             color: _navy,
             icon: const Icon(Icons.logout_rounded),
-            onPressed: () {
-              Navigator.pushAndRemoveUntil(
-                context,
-                MaterialPageRoute(builder: (_) => const LoginScreen()),
-                (route) => false,
-              );
+            onPressed: () async {
+              try {
+                await AuthService.instance.logout();
+                if (!context.mounted) return;
+                Navigator.pushAndRemoveUntil(
+                  context,
+                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                  (route) => false,
+                );
+              } catch (e) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Гарах үед алдаа гарлаа.')),
+                );
+              }
             },
           ),
           const SizedBox(width: 9),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/service_item.dart';
 import '../../data/mock_services.dart';
+import '../../services/service_repository.dart';
 
 class AdminServicesScreen extends StatefulWidget {
   const AdminServicesScreen({super.key});
@@ -15,6 +16,34 @@ class _AdminServicesScreenState extends State<AdminServicesScreen> {
   static const Color navy = Color(0xFF192F54);
   static const Color muted = Color(0xFF7894B0);
   static const Color background = Color(0xFFF1F9FF);
+
+  bool isSeeding = false;
+
+  Future<void> seedFirestore() async {
+    if (isSeeding) return;
+    setState(() => isSeeding = true);
+    try {
+      final count = await ServiceRepository.instance.seedServices();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            count == 0
+                ? 'Бүх үйлчилгээ өмнө бүртгэгдсэн байна.'
+                : '$count үйлчилгээ Firestore-д бүртгэгдлээ.',
+          ),
+        ),
+      );
+    } catch (error) {
+      debugPrint('Seed services error: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Бүртгэхэд алдаа гарлаа: $error')));
+    } finally {
+      if (mounted) setState(() => isSeeding = false);
+    }
+  }
 
   String searchQuery = '';
   String selectedFilter = 'Бүгд';
@@ -70,6 +99,22 @@ class _AdminServicesScreenState extends State<AdminServicesScreen> {
                 padding: const EdgeInsets.all(16),
                 children: [
                   _heroBanner(),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: isSeeding ? null : seedFirestore,
+                    icon: isSeeding
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.cloud_upload_outlined),
+                    label: Text(
+                      isSeeding
+                          ? 'Бүртгэж байна...'
+                          : 'Firestore-д үйлчилгээ бүртгэх',
+                    ),
+                  ),
                   const SizedBox(height: 26),
 
                   _sectionHeader(

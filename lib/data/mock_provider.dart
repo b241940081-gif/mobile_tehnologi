@@ -1,115 +1,161 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../services/auth_service.dart';
+import 'mock_services.dart';
 
 class MockProvider extends ChangeNotifier {
   MockProvider._();
+  static final instance = MockProvider._();
+  final _db = FirebaseFirestore.instance;
+  StreamSubscription<User?>? _auth;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _profile;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _user;
+  int _version = 0;
+  String? _uid;
+  String name = '', phone = '', description = '';
+  final Set<String> selectedServiceIds = {};
+  bool isReady = false;
+  bool isLoading = false;
+  String? error;
+  bool provides(String id) => isReady && selectedServiceIds.contains(id);
 
-  static final MockProvider instance = MockProvider._();
-
-  static const String _storageKey = 'tusgo_provider_v1';
-
-  // Provider-ийн үндсэн мэдээлэл
-  String name = 'TusGo Demo Provider';
-  String phone = '99112233';
-  String description = 'Найдвартай, түргэн шуурхай үйлчилгээ.';
-
-  // Provider-ийн сонгосон үйлчилгээнүүд
-  final Set<String> selectedServiceIds = {'water'};
-
-  // Local Storage-оос мэдээлэл сэргээх
   Future<void> loadProvider() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedData = prefs.getString(_storageKey);
+    _auth ??= FirebaseAuth.instance.authStateChanges().listen((user) {
+      _connect(user);
+    });
+  }
 
-      // Өмнө хадгалсан мэдээлэл байхгүй бол
-      // анхны demo мэдээллийг ашиглана
-      if (savedData == null) {
-        await saveProvider();
+  Future<void> retry() => _connect(FirebaseAuth.instance.currentUser);
+
+  Future<void> _connect(User? user) async {
+    final version = ++_version;
+    final oldProfile = _profile, oldUser = _user;
+    _profile = null;
+    _user = null;
+    _uid = null;
+    name = '';
+    phone = '';
+    description = '';
+    selectedServiceIds.clear();
+    isReady = false;
+    isLoading = user != null;
+    error = null;
+    notifyListeners();
+    try {
+      await oldProfile?.cancel();
+      await oldUser?.cancel();
+      if (version != _version || user == null) return;
+      final data = await AuthService.instance.getUserData(user.uid);
+      if (version != _version) return;
+      if (!data.isProvider) {
+        isLoading = false;
+        notifyListeners();
         return;
       }
-
-      final decoded = jsonDecode(savedData) as Map<String, dynamic>;
-
-      name = decoded['name'] as String? ?? 'TusGo Demo Provider';
-
-      phone = decoded['phone'] as String? ?? '99112233';
-
-      description =
-          decoded['description'] as String? ??
-          'Найдвартай, түргэн шуурхай үйлчилгээ.';
-
-      // Өмнөх сонголтуудыг цэвэрлээд сэргээнэ
-      final savedServices =
-          (decoded['selectedServiceIds'] as List<dynamic>?)?.cast<String>() ??
-          ['water'];
-
-      selectedServiceIds
-        ..clear()
-        ..addAll(savedServices);
-
-      notifyListeners();
-    } catch (error) {
-      debugPrint('Provider мэдээлэл сэргээхэд алдаа гарлаа: $error');
+      final ref = _db.collection('providers').doc(user.uid);
+      await _db.runTransaction<void>((tx) async {
+        final doc = await tx.get(ref);
+        if (!doc.exists) {
+          tx.set(ref, {
+            'uid': user.uid,
+            'description': '',
+            'serviceIds': <String>[],
+            'isAvailable': true,
+            'createdAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+      });
+      if (version != _version) return;
+      _uid = user.uid;
+      name = data.name;
+      phone = data.phone;
+      _user = _db.collection('users').doc(user.uid).snapshots().listen((doc) {
+        if (version != _version) return;
+        final d = doc.data();
+        if (d == null) return;
+        name = d['name'] as String;
+        phone = d['phone'] as String;
+        notifyListeners();
+      }, onError: (Object e) => _fail(version, e));
+      _profile = ref.snapshots().listen((doc) {
+        if (version != _version) return;
+        final d = doc.data();
+        if (d == null) {
+          _fail(version, StateError('Provider олдсонгүй'));
+          return;
+        }
+        description = d['description'] as String;
+        selectedServiceIds
+          ..clear()
+          ..addAll((d['serviceIds'] as List).cast<String>());
+        isReady = true;
+        isLoading = false;
+        error = null;
+        notifyListeners();
+      }, onError: (Object e) => _fail(version, e));
+    } catch (e) {
+      _fail(version, e);
     }
   }
 
-  // Provider-ийн мэдээллийг хадгалах
-  Future<void> saveProvider() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-
-      final data = {
-        'name': name,
-        'phone': phone,
-        'description': description,
-        'selectedServiceIds': selectedServiceIds.toList(),
-      };
-
-      final success = await prefs.setString(_storageKey, jsonEncode(data));
-
-      if (!success) {
-        debugPrint('Provider мэдээллийг хадгалж чадсангүй.');
-      }
-    } catch (error) {
-      debugPrint('Provider мэдээлэл хадгалахад алдаа гарлаа: $error');
-    }
-  }
-
-  // UI-г шинэчилж, өгөгдлийг хадгалах
-  void _notifyAndSave() {
+  void _fail(int version, Object e) {
+    if (version != _version) return;
+    isReady = false;
+    isLoading = false;
+    error = e.toString();
+    debugPrint('Provider error: $e');
     notifyListeners();
-    saveProvider();
   }
 
-  // Provider тухайн үйлчилгээг үзүүлдэг эсэх
-  bool provides(String serviceId) {
-    return selectedServiceIds.contains(serviceId);
-  }
-
-  // Үйлчилгээ сонгох / сонголт болиулах
-  void toggleService(String serviceId) {
-    if (selectedServiceIds.contains(serviceId)) {
-      selectedServiceIds.remove(serviceId);
-    } else {
-      selectedServiceIds.add(serviceId);
+  String _requireUid() {
+    final uid = _uid;
+    if (!isReady ||
+        uid == null ||
+        FirebaseAuth.instance.currentUser?.uid != uid) {
+      throw StateError('Provider мэдээлэл бэлэн биш байна.');
     }
-
-    _notifyAndSave();
+    return uid;
   }
 
-  // Provider-ийн профайл шинэчлэх
-  void updateProfile({
+  Future<void> toggleService(String serviceId) async {
+    final uid = _requireUid();
+    final ref = _db.collection('providers').doc(uid);
+    await _db.runTransaction<void>((tx) async {
+      final doc = await tx.get(ref);
+      final ids = (doc.data()!['serviceIds'] as List).cast<String>().toSet();
+      if (!ids.remove(serviceId)) {
+        if (!MockServices.instance.isActive(serviceId)) {
+          throw StateError('Үйлчилгээ идэвхгүй байна.');
+        }
+        ids.add(serviceId);
+      }
+      tx.update(ref, {
+        'serviceIds': ids.toList(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  Future<void> updateProfile({
     required String newName,
     required String newPhone,
     required String newDescription,
-  }) {
-    name = newName;
-    phone = newPhone;
-    description = newDescription;
-
-    _notifyAndSave();
+  }) async {
+    final uid = _requireUid();
+    final batch = _db.batch();
+    batch.update(_db.collection('users').doc(uid), {
+      'name': newName,
+      'phone': newPhone,
+    });
+    batch.update(_db.collection('providers').doc(uid), {
+      'description': newDescription,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
   }
 }
