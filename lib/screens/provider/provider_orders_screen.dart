@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../data/mock_orders.dart';
@@ -31,9 +32,10 @@ class _ProviderOrdersScreenState extends State<ProviderOrdersScreen> {
 
   bool belongsToProvider(MockOrder order) {
     if (order.status != OrderStatus.pending) {
-      return order.providerId == 'demo_provider';
+      return order.providerId == FirebaseAuth.instance.currentUser?.uid;
     }
-    if (order.providerId != null && order.providerId != 'demo_provider') {
+    if (order.providerId != null &&
+        order.providerId != FirebaseAuth.instance.currentUser?.uid) {
       return false;
     }
     return services.any(

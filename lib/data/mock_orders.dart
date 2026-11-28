@@ -1,9 +1,13 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import 'mock_notifications.dart';
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../services/order_repository.dart';
+import '../services/auth_service.dart';
+import '../models/service_item.dart';
 
 // Захиалгын төлөвүүд
 enum OrderStatus { pending, accepted, inProgress, completed, cancelled }
@@ -45,11 +49,11 @@ extension OrderStatusInfo on OrderStatus {
 class MockOrder {
   final String id;
   final String service;
-  final String address;
-  final String phone;
+  String address;
+  String phone;
   final String startTime;
   final String endTime;
-  final String note;
+  String note;
   final String customerId;
 
   final IconData icon;
@@ -81,7 +85,7 @@ class MockOrder {
     required this.endTime,
     required this.note,
     required this.status,
-    this.customerId = 'demo_customer',
+    required this.customerId,
     this.providerId,
     this.arrivalTime,
     this.rating,
@@ -140,7 +144,7 @@ class MockOrder {
       startTime: json['startTime'] as String,
       endTime: json['endTime'] as String,
       note: json['note'] as String? ?? '',
-      customerId: json['customerId'] as String? ?? 'demo_customer',
+      customerId: json['customerId'] as String? ?? '',
       providerId: json['providerId'] as String?,
       arrivalTime: json['arrivalTime'] as String?,
       status: restoredStatus,
@@ -186,314 +190,231 @@ class MockOrder {
   }
 }
 
-// Захиалгын өгөгдөл болон үйлдлүүд
 class MockOrders extends ChangeNotifier {
   MockOrders._();
+  static final instance = MockOrders._();
+  final List<MockOrder> orders = [];
+  final _db = FirebaseFirestore.instance;
+  final _repo = OrderRepository.instance;
+  StreamSubscription<User?>? _auth;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _provider;
+  StreamSubscription<List<MockOrder>>? _own, _pending;
+  List<MockOrder> _owned = [], _available = [];
+  int _session = 0, _pendingVersion = 0;
+  String? error;
 
-  static final MockOrders instance = MockOrders._();
-
-  static const String _storageKey = 'tusgo_orders_v1';
-
-  // Анхны туршилтын захиалгууд
-  final List<MockOrder> orders = [
-    MockOrder(
-      id: 'TG-1001',
-      service: 'Ус хүргэлт',
-      icon: Icons.water_drop_rounded,
-      address: 'Улаанбаатар, Баянзүрх дүүрэг',
-      phone: '99112233',
-      date: DateTime(2026, 11, 1),
-      startTime: '11:00',
-      endTime: '14:00',
-      note: 'Хашааны хаалгаар ороорой.',
-      status: OrderStatus.pending,
-    ),
-    MockOrder(
-      id: 'TG-1002',
-      service: 'Цахилгааны үйлчилгээ',
-      icon: Icons.electrical_services_rounded,
-      address: 'Улаанбаатар, Сүхбаатар дүүрэг',
-      phone: '99887766',
-      date: DateTime(2026, 10, 27),
-      startTime: '09:00',
-      endTime: '11:00',
-      arrivalTime: '09:30',
-      note: 'Гэрлийн унтраалга засуулах.',
-      status: OrderStatus.completed,
-      providerId: 'demo_provider',
-    ),
-    MockOrder(
-      id: 'TG-1003',
-      service: 'Хог тээвэр',
-      icon: Icons.delete_outline_rounded,
-      address: 'Улаанбаатар, Сонгинохайрхан дүүрэг',
-      phone: '99001122',
-      date: DateTime(2026, 11, 3),
-      startTime: '13:00',
-      endTime: '16:00',
-      arrivalTime: '14:00',
-      note: 'Ахуйн хог ачуулах.',
-      status: OrderStatus.accepted,
-      providerId: 'demo_provider',
-    ),
-  ];
-
-  // Хадгалсан өгөгдлийг сэргээх
   Future<void> loadOrders() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedData = prefs.getString(_storageKey);
-
-      if (savedData == null) {
-        // Анх удаа ажиллаж байвал demo өгөгдлийг хадгална
-        await saveOrders();
-        return;
-      }
-
-      final decoded = jsonDecode(savedData) as List<dynamic>;
-
-      final restoredOrders = decoded.map((item) {
-        return MockOrder.fromJson(Map<String, dynamic>.from(item as Map));
-      }).toList();
-
-      orders
-        ..clear()
-        ..addAll(restoredOrders);
-
-      notifyListeners();
-    } catch (error) {
-      debugPrint('Захиалга сэргээхэд алдаа гарлаа: $error');
-    }
+    _auth ??= FirebaseAuth.instance.authStateChanges().listen(_connect);
   }
 
-  // Одоогийн захиалгуудыг хадгалах
-  Future<void> saveOrders() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-
-      final encoded = jsonEncode(
-        orders.map((order) => order.toJson()).toList(),
-      );
-
-      final success = await prefs.setString(_storageKey, encoded);
-
-      if (!success) {
-        debugPrint('Захиалгыг хадгалж чадсангүй.');
-      }
-    } catch (error) {
-      debugPrint('Захиалга хадгалахад алдаа гарлаа: $error');
-    }
-  }
-
-  // Өөрчлөлтийг UI-д мэдэгдэж, хадгална
-  void _notifyAndSave() {
+  Future<void> _connect(User? user) async {
+    final version = ++_session;
+    ++_pendingVersion;
+    final own = _own, pending = _pending, provider = _provider;
+    _own = null;
+    _pending = null;
+    _provider = null;
+    orders.clear();
+    _owned = [];
+    _available = [];
+    error = null;
     notifyListeners();
-    saveOrders();
+    try {
+      await own?.cancel();
+      await pending?.cancel();
+      await provider?.cancel();
+      if (user == null || version != _session) return;
+      final profile = await AuthService.instance.getUserData(user.uid);
+      if (version != _session) return;
+      final collection = _db.collection('orders');
+      if (profile.isAdmin) {
+        _listenOwn(collection, version);
+      } else if (profile.isCustomer) {
+        _listenOwn(
+          collection.where('customerId', isEqualTo: user.uid),
+          version,
+        );
+      } else if (profile.isProvider) {
+        _listenOwn(
+          collection.where('providerId', isEqualTo: user.uid),
+          version,
+        );
+        _provider = _db
+            .collection('providers')
+            .doc(user.uid)
+            .snapshots()
+            .listen((doc) {
+              if (version != _session) return;
+              final data = doc.data();
+              final ids = data?['isAvailable'] == true
+                  ? (data?['serviceIds'] as List? ?? []).cast<String>()
+                  : <String>[];
+              _watchPending(ids, version);
+            }, onError: (Object e) => _fail(version, e));
+      }
+    } catch (e) {
+      _fail(version, e);
+    }
   }
 
-  // 1. Customer шинэ захиалга үүсгэх
-  MockOrder createOrder({
-    required String service,
-    required IconData icon,
-    required String address,
-    required String phone,
-    required DateTime date,
-    required String startTime,
-    required String endTime,
-    required String note,
-    String customerId = 'demo_customer',
-  }) {
-    final nextNumber =
-        orders.fold<int>(1000, (maxId, order) {
-          final number = int.tryParse(order.id.replaceFirst('TG-', '')) ?? 1000;
-
-          return number > maxId ? number : maxId;
-        }) +
-        1;
-
-    final order = MockOrder(
-      id: 'TG-$nextNumber',
-      service: service,
-      icon: icon,
-      address: address,
-      phone: phone,
-      date: date,
-      startTime: startTime,
-      endTime: endTime,
-      note: note,
-      status: OrderStatus.pending,
-      customerId: customerId,
-    );
-
-    orders.insert(0, order);
-    _notifyAndSave();
-
-    // Provider-д шинэ захиалгын мэдэгдэл
-    MockNotifications.instance.add(
-      role: NotificationRole.provider,
-      title: 'Шинэ захиалга ирлээ',
-      message:
-          '$service үйлчилгээний шинэ захиалга '
-          'бүртгэгдлээ. Захиалгын дугаар: ${order.id}.',
-      orderId: order.id,
-    );
-
-    return order;
+  void _listenOwn(Query<Map<String, dynamic>> query, int version) {
+    _own = query
+        .snapshots()
+        .asyncMap((snapshot) => _convert(snapshot, true))
+        .listen((items) {
+          if (version != _session) return;
+          _owned = items;
+          _publish();
+        }, onError: (Object e) => _fail(version, e));
   }
 
-  // 2. Provider захиалга хүлээн авах
-  void acceptOrder(
-    MockOrder order,
-    String arrivalTime, {
-    String providerId = 'demo_provider',
-  }) {
-    if (!orders.contains(order)) return;
-    if (order.status != OrderStatus.pending) return;
-    if (order.providerId != null) return;
+  Future<void> _watchPending(List<String> ids, int version) async {
+    final generation = ++_pendingVersion;
+    final previous = _pending;
+    _pending = null;
+    _available = [];
+    _publish();
+    await previous?.cancel();
+    if (version != _session || generation != _pendingVersion || ids.isEmpty) {
+      return;
+    }
+    _pending = _db
+        .collection('orders')
+        .where('status', isEqualTo: 'pending')
+        .where('serviceId', whereIn: ids)
+        .snapshots()
+        .asyncMap((snapshot) => _convert(snapshot, false))
+        .listen(
+          (items) {
+            if (version != _session || generation != _pendingVersion) return;
+            _available = items;
+            _publish();
+          },
+          onError: (Object e) {
+            if (generation == _pendingVersion) _fail(version, e);
+          },
+        );
+  }
 
-    final start = _timeToMinutes(order.startTime);
-    final end = _timeToMinutes(order.endTime);
-    final arrival = _timeToMinutes(arrivalTime);
-
-    if (arrival < start || arrival > end) return;
-
-    order.arrivalTime = arrivalTime;
-    order.providerId = providerId;
-    order.status = OrderStatus.accepted;
-
-    _notifyAndSave();
-
-    // Customer-д захиалга хүлээн авсан мэдэгдэл
-    MockNotifications.instance.add(
-      role: NotificationRole.customer,
-      title: 'Таны захиалгыг хүлээн авлаа',
-      message:
-          '${order.service} үйлчилгээний '
-          '${order.id} дугаартай захиалгыг Provider '
-          'хүлээн авлаа. Ирэх цаг: $arrivalTime.',
-      orderId: order.id,
+  Future<List<MockOrder>> _convert(
+    QuerySnapshot<Map<String, dynamic>> snapshot,
+    bool privateDetails,
+  ) async {
+    return Future.wait(
+      snapshot.docs.map((doc) async {
+        final data = doc.data();
+        final details = privateDetails
+            ? await _repo.getOrderDetails(doc.id)
+            : <String, dynamic>{};
+        final service = services.firstWhere((s) => s.id == data['serviceId']);
+        final status = data['status'] == 'in_progress'
+            ? 'inProgress'
+            : data['status'];
+        return MockOrder(
+          id: doc.id,
+          service: service.title,
+          icon: service.icon,
+          address:
+              details['address'] as String? ?? 'Хүлээн авсны дараа харагдана',
+          phone: details['phone'] as String? ?? '',
+          note: details['note'] as String? ?? '',
+          customerId: data['customerId'] as String,
+          providerId: data['providerId'] as String?,
+          date: (data['date'] as Timestamp).toDate(),
+          startTime: data['startTime'] as String,
+          endTime: data['endTime'] as String,
+          arrivalTime: data['arrivalTime'] as String?,
+          status: OrderStatus.values.byName(status as String),
+          rating: data['rating'] as int?,
+          feedbackType: data['feedbackType'] as String?,
+          feedbackComment: data['feedbackComment'] as String?,
+          ratedAt: (data['ratedAt'] as Timestamp?)?.toDate(),
+          cancellationReason: data['cancellationReason'] as String?,
+          cancelledAt: (data['cancelledAt'] as Timestamp?)?.toDate(),
+        );
+      }),
     );
   }
 
-  // 3. Provider ажил эхлүүлэх / дуусгах
-  void advanceOrder(MockOrder order) {
-    if (!orders.contains(order)) return;
+  void _publish() {
+    final old = {for (final o in orders) o.id: o};
+    final merged = {
+      for (final o in _available) o.id: o,
+      for (final o in _owned) o.id: o,
+    };
+    final next = merged.values.map((fresh) {
+      final o = old[fresh.id];
+      if (o == null) return fresh;
+      o.address = fresh.address;
+      o.phone = fresh.phone;
+      o.note = fresh.note;
+      o.providerId = fresh.providerId;
+      o.arrivalTime = fresh.arrivalTime;
+      o.status = fresh.status;
+      o.rating = fresh.rating;
+      o.feedbackType = fresh.feedbackType;
+      o.feedbackComment = fresh.feedbackComment;
+      o.ratedAt = fresh.ratedAt;
+      o.cancellationReason = fresh.cancellationReason;
+      o.cancelledAt = fresh.cancelledAt;
+      return o;
+    }).toList()..sort((a, b) => b.date.compareTo(a.date));
+    orders
+      ..clear()
+      ..addAll(next);
+    notifyListeners();
+  }
 
+  void _fail(int version, Object e) {
+    if (version != _session) return;
+    error = e.toString();
+    debugPrint('Firestore orders error: $e');
+    notifyListeners();
+  }
+
+  Future<void> acceptOrder(MockOrder order, String arrivalTime) =>
+      _repo.acceptOrder(orderId: order.id, arrivalTime: arrivalTime);
+
+  Future<void> advanceOrder(MockOrder order) async {
     if (order.status == OrderStatus.accepted) {
-      order.status = OrderStatus.inProgress;
-
-      _notifyAndSave();
-
-      MockNotifications.instance.add(
-        role: NotificationRole.customer,
-        title: 'Таны үйлчилгээ эхэллээ',
-        message:
-            '${order.id} дугаартай ${order.service} '
-            'үйлчилгээний ажил эхэллээ.',
-        orderId: order.id,
-      );
+      await _repo.startOrder(order.id);
     } else if (order.status == OrderStatus.inProgress) {
-      order.status = OrderStatus.completed;
-
-      _notifyAndSave();
-
-      MockNotifications.instance.add(
-        role: NotificationRole.customer,
-        title: 'Таны үйлчилгээ дууслаа',
-        message:
-            '${order.id} дугаартай ${order.service} '
-            'үйлчилгээ амжилттай дууслаа. '
-            'Та үйлчилгээг үнэлэх боломжтой.',
-        orderId: order.id,
-      );
+      await _repo.completeOrder(order.id);
+    } else {
+      throw StateError('Захиалгын төлөв тохирохгүй.');
     }
   }
 
-  // 4. Захиалгын төлөв өөрчлөх
-  void updateStatus(MockOrder order, OrderStatus status) {
-    if (!orders.contains(order)) return;
-    if (order.status == OrderStatus.cancelled) return;
-    if (status == OrderStatus.cancelled) return;
-
-    order.status = status;
-    _notifyAndSave();
-  }
-
-  // 5. Customer захиалга цуцлах
-  bool cancelOrder({required MockOrder order, required String reason}) {
-    if (!orders.contains(order)) return false;
-    if (!order.canCancel) return false;
-
-    final trimmedReason = reason.trim();
-    if (trimmedReason.isEmpty) return false;
-
-    final assignedProvider = order.providerId != null;
-
-    order.status = OrderStatus.cancelled;
-    order.cancellationReason = trimmedReason;
-    order.cancelledAt = DateTime.now();
-
-    _notifyAndSave();
-
-    // Provider-д цуцлалтын мэдэгдэл
-    if (assignedProvider) {
-      MockNotifications.instance.add(
-        role: NotificationRole.provider,
-        title: 'Захиалга цуцлагдлаа',
-        message:
-            '${order.id} дугаартай ${order.service} '
-            'захиалгыг Customer цуцаллаа. '
-            'Шалтгаан: $trimmedReason',
-        orderId: order.id,
-      );
+  Future<bool> cancelOrder({
+    required MockOrder order,
+    required String reason,
+  }) async {
+    try {
+      await _repo.cancelOrder(orderId: order.id, reason: reason);
+      return true;
+    } catch (e) {
+      debugPrint('Cancel order: $e');
+      return false;
     }
-
-    return true;
   }
 
-  // 6. Customer үйлчилгээ үнэлэх
-  bool submitRating({
+  Future<bool> submitRating({
     required MockOrder order,
     required int rating,
     required String feedbackType,
     required String comment,
-  }) {
-    if (!orders.contains(order)) return false;
-    if (order.status != OrderStatus.completed) return false;
-    if (order.isRated) return false;
-    if (rating < 1 || rating > 10) return false;
-
-    if (!['Талархал', 'Санал', 'Гомдол'].contains(feedbackType)) {
+  }) async {
+    try {
+      await _repo.rateOrder(
+        orderId: order.id,
+        rating: rating,
+        feedbackType: feedbackType,
+        feedbackComment: comment,
+      );
+      return true;
+    } catch (e) {
+      debugPrint('Rate order: $e');
       return false;
     }
-
-    order.rating = rating;
-    order.feedbackType = feedbackType;
-    order.feedbackComment = comment.trim();
-    order.ratedAt = DateTime.now();
-
-    _notifyAndSave();
-
-    // Provider-д үнэлгээний мэдэгдэл
-    if (order.providerId != null) {
-      MockNotifications.instance.add(
-        role: NotificationRole.provider,
-        title: 'Шинэ үнэлгээ ирлээ',
-        message:
-            '${order.id} дугаартай ${order.service} '
-            'үйлчилгээнд $rating/10 онооны үнэлгээ ирлээ. '
-            'Төрөл: $feedbackType.',
-        orderId: order.id,
-      );
-    }
-
-    return true;
-  }
-
-  // Цагийг минутад хөрвүүлэх
-  int _timeToMinutes(String time) {
-    final parts = time.split(':');
-
-    return int.parse(parts[0]) * 60 + int.parse(parts[1]);
   }
 }

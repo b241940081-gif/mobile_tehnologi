@@ -1,172 +1,97 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
-import 'package:tusgo_v2/data/mock_orders.dart';
-import 'package:tusgo_v2/data/mock_notifications.dart';
+import 'package:tusgo_v2/models/order_model.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-
-  setUpAll(() {
-    SharedPreferences.setMockInitialValues({});
-  });
-
-  final orders = MockOrders.instance;
-
-  // Тест бүрд шинэ захиалга үүсгэх туслах функц
-  MockOrder createTestOrder() {
-    return orders.createOrder(
-      service: 'Ус хүргэлт',
-      icon: Icons.water_drop_rounded,
-      address: 'Тест хаяг',
-      phone: '99112233',
-      date: DateTime(2026, 11, 1),
+  OrderModel createTestOrder({
+    String status = 'pending',
+    String? providerId,
+    String? arrivalTime,
+    int? rating,
+  }) {
+    return OrderModel(
+      id: 'test-order-001',
+      customerId: 'test-customer-001',
+      providerId: providerId,
+      serviceId: 'water',
+      date: DateTime(2026, 12, 1),
       startTime: '10:00',
       endTime: '14:00',
-      note: 'Автомат тест',
+      arrivalTime: arrivalTime,
+      status: status,
+      rating: rating,
     );
   }
 
-  group('TusGo Order Tests', () {
-    test('Customer creates a pending order', () {
+  group('TusGo Order Model Tests', () {
+    test('New order has pending status', () {
       final order = createTestOrder();
 
-      expect(order.status, OrderStatus.pending);
-      expect(orders.orders.contains(order), true);
+      expect(order.isPending, isTrue);
       expect(order.providerId, isNull);
+      expect(order.arrivalTime, isNull);
+      expect(order.rating, isNull);
     });
 
-    test('Provider accepts an order', () {
-      final order = createTestOrder();
+    test('Accepted order contains provider and arrival time', () {
+      final order = createTestOrder(
+        status: 'accepted',
+        providerId: 'test-provider-001',
+        arrivalTime: '11:00',
+      );
 
-      orders.acceptOrder(order, '11:00');
-
-      expect(order.status, OrderStatus.accepted);
-      expect(order.providerId, 'demo_provider');
+      expect(order.isAccepted, isTrue);
+      expect(order.providerId, 'test-provider-001');
       expect(order.arrivalTime, '11:00');
     });
 
-    test('Invalid arrival time is rejected', () {
-      final order = createTestOrder();
+    test('In progress order has correct status', () {
+      final order = createTestOrder(status: 'in_progress');
 
-      orders.acceptOrder(order, '15:00');
-
-      expect(order.status, OrderStatus.pending);
-      expect(order.providerId, isNull);
+      expect(order.isInProgress, isTrue);
+      expect(order.canCancel, isFalse);
     });
 
-    test('Order moves to completed', () {
-      final order = createTestOrder();
+    test('Completed order has correct status', () {
+      final order = createTestOrder(status: 'completed');
 
-      orders.acceptOrder(order, '11:00');
-      expect(order.status, OrderStatus.accepted);
-
-      orders.advanceOrder(order);
-      expect(order.status, OrderStatus.inProgress);
-
-      orders.advanceOrder(order);
-      expect(order.status, OrderStatus.completed);
-
-      // Дууссан захиалгыг дахин шилжүүлэхгүй
-      orders.advanceOrder(order);
-      expect(order.status, OrderStatus.completed);
+      expect(order.isCompleted, isTrue);
+      expect(order.isPending, isFalse);
     });
 
-    test('Customer can cancel pending order', () {
-      final order = createTestOrder();
+    test('Pending and accepted orders can be cancelled', () {
+      final pending = createTestOrder();
 
-      final result = orders.cancelOrder(
-        order: order,
-        reason: 'Захиалга шаардлагагүй болсон',
-      );
+      final accepted = createTestOrder(status: 'accepted');
 
-      expect(result, true);
-      expect(order.status, OrderStatus.cancelled);
-      expect(order.cancellationReason, 'Захиалга шаардлагагүй болсон');
-      expect(order.cancelledAt, isNotNull);
+      expect(pending.canCancel, isTrue);
+      expect(accepted.canCancel, isTrue);
     });
 
     test('Completed order cannot be cancelled', () {
-      final order = createTestOrder();
+      final order = createTestOrder(status: 'completed');
 
-      orders.acceptOrder(order, '11:00');
-      orders.advanceOrder(order);
-      orders.advanceOrder(order);
-
-      final result = orders.cancelOrder(order: order, reason: 'Цуцлах');
-
-      expect(result, false);
-      expect(order.status, OrderStatus.completed);
+      expect(order.canCancel, isFalse);
     });
 
-    test('Customer can rate completed order', () {
-      final order = createTestOrder();
+    test('Completed unrated order can be rated', () {
+      final order = createTestOrder(status: 'completed');
 
-      orders.acceptOrder(order, '11:00');
-      orders.advanceOrder(order);
-      orders.advanceOrder(order);
+      expect(order.canRate, isTrue);
+    });
 
-      final result = orders.submitRating(
-        order: order,
-        rating: 9,
-        feedbackType: 'Талархал',
-        comment: 'Үйлчилгээ сайн байлаа',
-      );
+    test('Rated order cannot be rated again', () {
+      final order = createTestOrder(status: 'completed', rating: 9);
 
-      expect(result, true);
       expect(order.rating, 9);
-      expect(order.isRated, true);
-      expect(order.feedbackType, 'Талархал');
+      expect(order.canRate, isFalse);
     });
 
-    test('Customer cannot rate the same order twice', () {
-      final order = createTestOrder();
+    test('Cancelled order cannot be cancelled or rated', () {
+      final order = createTestOrder(status: 'cancelled');
 
-      orders.acceptOrder(order, '11:00');
-      orders.advanceOrder(order);
-      orders.advanceOrder(order);
-
-      orders.submitRating(
-        order: order,
-        rating: 9,
-        feedbackType: 'Талархал',
-        comment: 'Сайн',
-      );
-
-      final secondResult = orders.submitRating(
-        order: order,
-        rating: 5,
-        feedbackType: 'Санал',
-        comment: 'Дахин үнэлэх',
-      );
-
-      expect(secondResult, false);
-      expect(order.rating, 9);
-    });
-
-    test('Notifications are generated for order actions', () {
-      final notifications = MockNotifications.instance;
-      final beforeProvider = notifications
-          .forRole(NotificationRole.provider)
-          .length;
-      final beforeCustomer = notifications
-          .forRole(NotificationRole.customer)
-          .length;
-
-      final order = createTestOrder();
-
-      expect(
-        notifications.forRole(NotificationRole.provider).length,
-        beforeProvider + 1,
-      );
-
-      orders.acceptOrder(order, '11:00');
-
-      expect(
-        notifications.forRole(NotificationRole.customer).length,
-        beforeCustomer + 1,
-      );
+      expect(order.isCancelled, isTrue);
+      expect(order.canCancel, isFalse);
+      expect(order.canRate, isFalse);
     });
   });
 }

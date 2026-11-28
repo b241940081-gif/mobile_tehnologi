@@ -103,10 +103,11 @@ class OrderDetailsScreen extends StatelessWidget {
 
     if (!context.mounted || reason == null) return;
 
-    final success = MockOrders.instance.cancelOrder(
+    final success = await MockOrders.instance.cancelOrder(
       order: order,
       reason: reason,
     );
+    if (!context.mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
-import '../../data/mock_orders.dart';
+import '../../services/order_repository.dart';
 import '../../data/mock_services.dart';
 import '../../models/service_item.dart';
 
@@ -16,7 +16,7 @@ class OrderScreen extends StatefulWidget {
 
 class _OrderScreenState extends State<OrderScreen> {
   final formKey = GlobalKey<FormState>();
-
+  bool isSubmitting = false;
   final addressController = TextEditingController();
   final phoneController = TextEditingController();
   final noteController = TextEditingController();
@@ -90,13 +90,14 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   // Захиалга үүсгэх үндсэн логикийг өөрчлөөгүй.
-  void submitOrder() {
+
+  Future<void> submitOrder() async {
+    if (isSubmitting) return;
+
     if (!MockServices.instance.isActive(widget.service.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'Энэ үйлчилгээ одоогоор идэвхгүй тул захиалга өгөх боломжгүй.',
-          ),
+          content: Text('Энэ үйлчилгээ одоогоор идэвхгүй байна.'),
           backgroundColor: Colors.red,
         ),
       );
@@ -115,54 +116,45 @@ class _OrderScreenState extends State<OrderScreen> {
       return;
     }
 
-    final order = MockOrders.instance.createOrder(
-      service: widget.service.title,
-      icon: widget.service.icon,
-      address: addressController.text.trim(),
-      phone: phoneController.text.trim(),
-      date: selectedDate,
-      startTime: formatTime(startTime),
-      endTime: formatTime(endTime),
-      note: noteController.text.trim(),
-    );
+    setState(() => isSubmitting = true);
 
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(25),
-          ),
-          title: const Row(
-            children: [
-              Icon(
-                Icons.check_circle_rounded,
-                color: AppColors.success,
-                size: 27,
-              ),
-              SizedBox(width: 10),
-              Expanded(child: Text('Захиалга амжилттай!')),
-            ],
-          ),
-          content: Text(
-            'Таны ${widget.service.title} үйлчилгээний '
-            'захиалга бүртгэгдлээ.\n\n'
-            'Захиалгын дугаар: ${order.id}\n'
-            'Төлөв: ${order.status.label}',
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                Navigator.pop(context);
-              },
-              child: const Text('Ойлголоо'),
-            ),
-          ],
-        );
-      },
-    );
+    try {
+      await OrderRepository.instance.createOrder(
+        serviceId: widget.service.id,
+        address: addressController.text,
+        phone: phoneController.text,
+        date: selectedDate,
+        startTime: formatTime(startTime),
+        endTime: formatTime(endTime),
+        note: noteController.text,
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Захиалга амжилттай бүртгэгдлээ.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+
+      Navigator.pop(context);
+    } catch (e) {
+      debugPrint('Order creation error: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Захиалга бүртгэхэд алдаа гарлаа.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => isSubmitting = false);
+      }
+    }
   }
 
   String? serviceImage() {
@@ -754,7 +746,7 @@ class _OrderScreenState extends State<OrderScreen> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: submitOrder,
+          onTap: isSubmitting ? null : submitOrder,
           borderRadius: BorderRadius.circular(18),
           child: const Row(
             mainAxisAlignment: MainAxisAlignment.center,

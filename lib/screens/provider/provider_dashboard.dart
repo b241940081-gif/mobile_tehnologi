@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -128,7 +129,19 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
       return;
     }
 
-    MockOrders.instance.acceptOrder(order, timeFromMinutes(selectedMinutes));
+    try {
+      await MockOrders.instance.acceptOrder(
+        order,
+        timeFromMinutes(selectedMinutes),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Захиалга хүлээн авахад алдаа: $e')),
+      );
+      return;
+    }
+    if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -139,18 +152,26 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
   }
 
   // Хүлээн авсан ажлыг эхлүүлэх, дуусгах
-  void updateOrder(MockOrder order) {
-    if (order.providerId != 'demo_provider') return;
+  Future<void> updateOrder(MockOrder order) async {
+    if (order.providerId != FirebaseAuth.instance.currentUser?.uid) return;
 
     if (order.status != OrderStatus.accepted &&
         order.status != OrderStatus.inProgress) {
       return;
     }
 
-    MockOrders.instance.advanceOrder(order);
+    try {
+      await MockOrders.instance.advanceOrder(order);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Төлөв өөрчлөхөд алдаа: $e')));
+      return;
+    }
+    if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Захиалгын төлөв: ${order.status.label}')),
+      SnackBar(content: const Text('Захиалгын төлөв шинэчлэгдлээ.')),
     );
   }
 
@@ -290,7 +311,7 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
 
           // Хүлээн авсан болон түүхэн захиалга зөвхөн энэ Provider-ийнх.
           // Үйлчилгээний сонголт өөрчлөгдсөн ч өмнөх ажлууд харагдана.
-          return order.providerId == 'demo_provider';
+          return order.providerId == FirebaseAuth.instance.currentUser?.uid;
         }).toList();
 
         final pending = allOrders

@@ -25,7 +25,7 @@ class _RatingScreenState extends State<RatingScreen> {
   }
 
   // Үнэлгээ хадгалах логик хэвээр.
-  void submitRating() {
+  Future<void> submitRating() async {
     if (widget.order.status != OrderStatus.completed) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -51,13 +51,14 @@ class _RatingScreenState extends State<RatingScreen> {
       return;
     }
 
-    final saved = MockOrders.instance.submitRating(
+    final saved = await MockOrders.instance.submitRating(
       order: widget.order,
       rating: selectedRating,
       feedbackType: selectedFeedbackType,
       comment: commentController.text,
     );
 
+    if (!mounted) return;
     if (!saved) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
