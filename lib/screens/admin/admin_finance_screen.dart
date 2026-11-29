@@ -63,12 +63,14 @@ class _AdminFinanceScreenState extends State<AdminFinanceScreen> {
     body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: _stream,
       builder: (context, snapshot) {
-        if (snapshot.hasError)
+        if (snapshot.hasError) {
           return const Center(
             child: Text('Төлбөрийн мэдээлэл авах боломжгүй байна.'),
           );
-        if (!snapshot.hasData)
+        }
+        if (!snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
+        }
         final completed = snapshot.data!.docs
             .where((doc) => doc.data()['status'] == 'completed')
             .toList();

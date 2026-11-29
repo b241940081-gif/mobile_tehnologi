@@ -463,6 +463,39 @@ match /order_details/{orderId} {
 }
 
     // Бусад collection хамгаалалттай
+    match /service_tariffs/{serviceId} {
+      function validAmount(value) {
+        return value is int && value > 0 && value <= 100000000;
+      }
+      function validCatalog(prices) {
+        return (serviceId == 'water' && prices.keys().hasAll(['water_1', 'water_2']) && prices.keys().hasOnly(['water_1', 'water_2']) && validAmount(prices['water_1']) && validAmount(prices['water_2']))
+          || (serviceId == 'fuel' && prices.keys().hasAll(['fuel_1', 'fuel_2']) && prices.keys().hasOnly(['fuel_1', 'fuel_2']) && validAmount(prices['fuel_1']) && validAmount(prices['fuel_2']))
+          || (serviceId == 'waste' && prices.keys().hasAll(['waste_1', 'waste_2', 'waste_3']) && prices.keys().hasOnly(['waste_1', 'waste_2', 'waste_3']) && validAmount(prices['waste_1']) && validAmount(prices['waste_2']) && validAmount(prices['waste_3']))
+          || (serviceId == 'electric' && prices.keys().hasAll(['electric_1', 'electric_2', 'electric_3', 'electric_4', 'electric_5']) && prices.keys().hasOnly(['electric_1', 'electric_2', 'electric_3', 'electric_4', 'electric_5']) && validAmount(prices['electric_1']) && validAmount(prices['electric_2']) && validAmount(prices['electric_3']) && validAmount(prices['electric_4']) && validAmount(prices['electric_5']))
+          || (serviceId == 'packing' && prices.keys().hasAll(['packing_1', 'packing_2']) && prices.keys().hasOnly(['packing_1', 'packing_2']) && validAmount(prices['packing_1']) && validAmount(prices['packing_2']))
+          || (serviceId == 'grass' && prices.keys().hasAll(['grass_1', 'grass_2']) && prices.keys().hasOnly(['grass_1', 'grass_2']) && validAmount(prices['grass_1']) && validAmount(prices['grass_2']))
+          || (serviceId == 'cleaning' && prices.keys().hasAll(['cleaning_1', 'cleaning_2', 'cleaning_3']) && prices.keys().hasOnly(['cleaning_1', 'cleaning_2', 'cleaning_3']) && validAmount(prices['cleaning_1']) && validAmount(prices['cleaning_2']) && validAmount(prices['cleaning_3']))
+          || (serviceId == 'babysitting' && prices.keys().hasAll(['babysitting_1', 'babysitting_2']) && prices.keys().hasOnly(['babysitting_1', 'babysitting_2']) && validAmount(prices['babysitting_1']) && validAmount(prices['babysitting_2']))
+          || (serviceId == 'plumbing' && prices.keys().hasAll(['plumbing_1', 'plumbing_2', 'plumbing_3', 'plumbing_4', 'plumbing_5']) && prices.keys().hasOnly(['plumbing_1', 'plumbing_2', 'plumbing_3', 'plumbing_4', 'plumbing_5']) && validAmount(prices['plumbing_1']) && validAmount(prices['plumbing_2']) && validAmount(prices['plumbing_3']) && validAmount(prices['plumbing_4']) && validAmount(prices['plumbing_5']))
+          || (serviceId == 'furniture' && prices.keys().hasAll(['furniture_1', 'furniture_2', 'furniture_3', 'furniture_4', 'furniture_5']) && prices.keys().hasOnly(['furniture_1', 'furniture_2', 'furniture_3', 'furniture_4', 'furniture_5']) && validAmount(prices['furniture_1']) && validAmount(prices['furniture_2']) && validAmount(prices['furniture_3']) && validAmount(prices['furniture_4']) && validAmount(prices['furniture_5']))
+          || (serviceId == 'moving' && prices.keys().hasAll(['moving_1', 'moving_2', 'moving_3', 'moving_4']) && prices.keys().hasOnly(['moving_1', 'moving_2', 'moving_3', 'moving_4']) && validAmount(prices['moving_1']) && validAmount(prices['moving_2']) && validAmount(prices['moving_3']) && validAmount(prices['moving_4']))
+          || (serviceId == 'window_cleaning' && prices.keys().hasAll(['window_cleaning_1', 'window_cleaning_2']) && prices.keys().hasOnly(['window_cleaning_1', 'window_cleaning_2']) && validAmount(prices['window_cleaning_1']) && validAmount(prices['window_cleaning_2']))
+          || (serviceId == 'yard_cleaning' && prices.keys().hasAll(['yard_cleaning_1', 'yard_cleaning_2']) && prices.keys().hasOnly(['yard_cleaning_1', 'yard_cleaning_2']) && validAmount(prices['yard_cleaning_1']) && validAmount(prices['yard_cleaning_2']))
+          || (serviceId == 'snow_removal' && prices.keys().hasAll(['snow_removal_1', 'snow_removal_2']) && prices.keys().hasOnly(['snow_removal_1', 'snow_removal_2']) && validAmount(prices['snow_removal_1']) && validAmount(prices['snow_removal_2']));
+      }
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasAll(['callFee', 'prices', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['callFee', 'prices', 'updatedAt'])
+        && request.resource.data.callFee is int
+        && request.resource.data.callFee >= 0
+        && request.resource.data.callFee <= 100000000
+        && request.resource.data.prices is map
+        && validCatalog(request.resource.data.prices)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

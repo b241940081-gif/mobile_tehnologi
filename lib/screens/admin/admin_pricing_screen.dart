@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/service_item.dart';
 import '../../models/service_price.dart';
 import '../../services/pricing_repository.dart';
+import 'admin_tariff_screen.dart';
 
 class AdminPricingScreen extends StatefulWidget {
   const AdminPricingScreen({super.key});
@@ -95,6 +96,16 @@ class _AdminPricingScreenState extends State<AdminPricingScreen> {
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
+        actions: [
+          IconButton(
+            tooltip: 'Нэгдсэн тариф',
+            icon: const Icon(Icons.list_alt),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AdminTariffScreen()),
+            ),
+          ),
+        ],
         backgroundColor: Colors.white,
         title: const Text(
           'Үнийн тохиргоо',
