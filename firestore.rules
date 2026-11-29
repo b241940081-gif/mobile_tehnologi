@@ -296,6 +296,47 @@ match /service_prices/{serviceId} {
   allow delete: if false;
 }
 
+match /provider_locations/{providerId} {
+
+  function validLocation() {
+    let data = request.resource.data;
+
+    return data.keys().hasAll([
+      'latitude',
+      'longitude',
+      'accuracy',
+      'updatedAt'
+    ])
+    && data.keys().hasOnly([
+      'latitude',
+      'longitude',
+      'accuracy',
+      'updatedAt'
+    ])
+    && data.latitude is number
+    && data.latitude >= -90
+    && data.latitude <= 90
+    && data.longitude is number
+    && data.longitude >= -180
+    && data.longitude <= 180
+    && data.accuracy is number
+    && data.accuracy >= 0
+    && data.updatedAt == request.time;
+  }
+
+  allow read: if isOwner(providerId) || isAdmin();
+
+  allow create, update: if isOwner(providerId)
+    && hasRole('provider')
+    && get(
+      /databases/$(database)/documents/providers/$(providerId)
+    ).data.isAvailable == true
+    && validLocation();
+
+  allow delete: if isOwner(providerId)
+    && hasRole('provider');
+}
+
     // PROVIDERS
     match /providers/{providerId} {
 

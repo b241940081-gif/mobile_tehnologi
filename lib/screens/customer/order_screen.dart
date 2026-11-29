@@ -6,6 +6,10 @@ import '../../services/tariff_repository.dart';
 import '../../services/order_repository.dart';
 import '../../data/mock_services.dart';
 
+import 'package:geolocator/geolocator.dart';
+
+import '../../services/location_service.dart';
+
 class OrderScreen extends StatefulWidget {
   final ServiceItem service;
 
@@ -33,12 +37,41 @@ class _OrderScreenState extends State<OrderScreen> {
   late final Stream<ServiceTariff?> priceStream;
 
   bool isSubmitting = false;
+  bool isUrgent = false;
+  bool isLocating = false;
+  Position? customerLocation;
 
   DateTime selectedDate = DateTime.now();
 
   TimeOfDay startTime = const TimeOfDay(hour: 9, minute: 0);
 
   TimeOfDay endTime = const TimeOfDay(hour: 12, minute: 0);
+
+  Future<void> getCustomerLocation() async {
+    if (isLocating) return;
+
+    setState(() => isLocating = true);
+
+    try {
+      final position = await LocationService.instance.getCurrentLocation();
+
+      if (!mounted) return;
+
+      setState(() {
+        customerLocation = position;
+      });
+
+      message('Таны байршлыг амжилттай тодорхойллоо.');
+    } catch (error) {
+      if (!mounted) return;
+
+      message('Байршил авах боломжгүй: $error');
+    } finally {
+      if (mounted) {
+        setState(() => isLocating = false);
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -89,6 +122,15 @@ class _OrderScreenState extends State<OrderScreen> {
 
   void changeQuantity(String id, int value) {
     if (isSubmitting) return;
+    if (isUrgent) {
+      if (customerLocation == null) {
+        message('Эхлээд GPS байршлаа тодорхойлно уу.');
+        return;
+      }
+
+      message('Smart Matching систем хараахан идэвхжээгүй байна.');
+      return;
+    }
 
     setState(() {
       if (value <= 0) {
@@ -239,6 +281,22 @@ class _OrderScreenState extends State<OrderScreen> {
                   padding: const EdgeInsets.all(16),
                   children: [
                     serviceHero(),
+                    const SizedBox(height: 24),
+
+                    sectionTitle(
+                      'Захиалгын төрөл',
+                      'Өөрт тохирох захиалгын төрлийг сонгоно уу',
+                      Icons.bolt_rounded,
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    orderTypeSelector(),
+
+                    if (isUrgent) ...[
+                      const SizedBox(height: 20),
+                      gpsLocationCard(),
+                    ],
 
                     const SizedBox(height: 24),
 
@@ -977,6 +1035,186 @@ class _OrderScreenState extends State<OrderScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget orderTypeSelector() {
+    return Row(
+      children: [
+        Expanded(
+          child: orderTypeCard(
+            urgent: true,
+            title: 'Яаралтай захиалга',
+            subtitle: 'Ойр байгаа Provider хайх',
+            icon: Icons.bolt_rounded,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: orderTypeCard(
+            urgent: false,
+            title: 'Цаг товлох',
+            subtitle: 'Өдөр, цаг сонгох',
+            icon: Icons.calendar_month_rounded,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget orderTypeCard({
+    required bool urgent,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+  }) {
+    final selected = isUrgent == urgent;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: isSubmitting
+          ? null
+          : () {
+              setState(() {
+                isUrgent = urgent;
+              });
+            },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: selected ? blue.withValues(alpha: 0.08) : Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: selected ? blue : border,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: selected ? blue : muted, size: 30),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              style: const TextStyle(
+                color: navy,
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(subtitle, style: const TextStyle(color: muted, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget gpsLocationCard() {
+    final location = customerLocation;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.location_on_rounded, color: blue),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Үйлчилгээ авах байршил',
+                  style: TextStyle(
+                    color: navy,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Таны байршлыг ашиглан хамгийн ойр '
+            'үйлчилгээ үзүүлэгчийг хайна.',
+            style: TextStyle(color: muted),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: isLocating || isSubmitting
+                  ? null
+                  : getCustomerLocation,
+              icon: isLocating
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.my_location_rounded),
+              label: Text(
+                isLocating
+                    ? 'Байршил тодорхойлж байна...'
+                    : location == null
+                    ? 'Миний байршлыг авах'
+                    : 'Байршил шинэчлэх',
+              ),
+            ),
+          ),
+          if (location != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.check_circle, color: Colors.green),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Байршил амжилттай тодорхойлогдлоо',
+                          style: TextStyle(
+                            color: Colors.green,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Latitude: '
+                    '${location.latitude.toStringAsFixed(6)}',
+                  ),
+                  Text(
+                    'Longitude: '
+                    '${location.longitude.toStringAsFixed(6)}',
+                  ),
+                  Text(
+                    'Нарийвчлал: '
+                    '${location.accuracy.toStringAsFixed(0)} м',
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
