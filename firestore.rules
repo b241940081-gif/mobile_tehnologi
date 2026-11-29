@@ -233,15 +233,38 @@ function validTime(value) {
 
 match /orders/{orderId} {
 
+  function validLine(line, prices) {
+    return line is map && line.keys().hasAll(['id','unitPrice','quantity'])
+      && line.keys().hasOnly(['id','unitPrice','quantity'])
+      && line.id is string && line.id in prices
+      && line.unitPrice is int && line.unitPrice > 0
+      && line.unitPrice == prices[line.id]
+      && line.quantity is int && line.quantity >= 1 && line.quantity <= 10000;
+  }
   function validOrderPrice(data) {
-    let price = get(/databases/$(database)/documents/service_prices/$(data.serviceId)).data;
-    return data.pricingType == price.pricingType
-      && data.unitPrice == price.unitPrice
-      && data.unit == price.unit
-      && data.quantity is int && data.quantity >= 1 && data.quantity <= 100000
-      && ((price.pricingType == 'quantity' && data.totalPrice is int && data.totalPrice == price.unitPrice * data.quantity)
-        || (price.pricingType == 'fixed' && data.quantity == 1 && data.totalPrice == price.unitPrice)
-        || (price.pricingType == 'quote' && data.quantity == 1 && data.totalPrice == null));
+    let tariff = get(/databases/$(database)/documents/service_tariffs/$(data.serviceId)).data;
+    let items = data.tariffItems;
+    return data.pricingType == 'tariff' && data.unit == 'order'
+      && data.quantity == 1 && data.unitPrice == data.totalPrice
+      && data.callFee is int && data.callFee == tariff.callFee
+      && data.totalPrice is int && data.totalPrice > 0 && data.totalPrice <= 100000000
+      && items is list && items.size() >= 1 && items.size() <= 5
+      && (items.size() <= 0 || validLine(items[0], tariff.prices))
+      && (items.size() <= 1 || validLine(items[1], tariff.prices))
+      && (items.size() <= 2 || validLine(items[2], tariff.prices))
+      && (items.size() <= 3 || validLine(items[3], tariff.prices))
+      && (items.size() <= 4 || validLine(items[4], tariff.prices))
+      && (items.size() <= 1 || items[1].id != items[0].id)
+      && (items.size() <= 2 || items[2].id != items[0].id)
+      && (items.size() <= 2 || items[2].id != items[1].id)
+      && (items.size() <= 3 || items[3].id != items[0].id)
+      && (items.size() <= 3 || items[3].id != items[1].id)
+      && (items.size() <= 3 || items[3].id != items[2].id)
+      && (items.size() <= 4 || items[4].id != items[0].id)
+      && (items.size() <= 4 || items[4].id != items[1].id)
+      && (items.size() <= 4 || items[4].id != items[2].id)
+      && (items.size() <= 4 || items[4].id != items[3].id)
+      && data.totalPrice == data.callFee + (items.size() > 0 ? items[0].unitPrice * items[0].quantity : 0) + (items.size() > 1 ? items[1].unitPrice * items[1].quantity : 0) + (items.size() > 2 ? items[2].unitPrice * items[2].quantity : 0) + (items.size() > 3 ? items[3].unitPrice * items[3].quantity : 0) + (items.size() > 4 ? items[4].unitPrice * items[4].quantity : 0);
   }
 
   function validNewOrder() {
@@ -251,13 +274,13 @@ match /orders/{orderId} {
       'customerId', 'providerId', 'serviceId',
       'date', 'startTime', 'endTime',
       'arrivalTime', 'status', 'rating',
-      'createdAt', 'updatedAt', 'pricingType', 'unitPrice', 'unit', 'quantity', 'totalPrice'
+      'createdAt', 'updatedAt', 'pricingType', 'unitPrice', 'unit', 'quantity', 'totalPrice', 'callFee', 'tariffItems'
     ])
     && data.keys().hasOnly([
       'customerId', 'providerId', 'serviceId',
       'date', 'startTime', 'endTime',
       'arrivalTime', 'status', 'rating',
-      'createdAt', 'updatedAt', 'pricingType', 'unitPrice', 'unit', 'quantity', 'totalPrice'
+      'createdAt', 'updatedAt', 'pricingType', 'unitPrice', 'unit', 'quantity', 'totalPrice', 'callFee', 'tariffItems'
     ])
     && data.customerId == request.auth.uid
     && data.providerId == null
@@ -462,7 +485,7 @@ match /order_details/{orderId} {
   allow update, delete: if false;
 }
 
-    // Бусад collection хамгаалалттай
+    // Ð‘ÑƒÑÐ°Ð´ collection Ñ…Ð°Ð¼Ð³Ð°Ð°Ð»Ð°Ð»Ñ‚Ñ‚Ð°Ð¹
     match /service_tariffs/{serviceId} {
       function validAmount(value) {
         return value is int && value > 0 && value <= 100000000;

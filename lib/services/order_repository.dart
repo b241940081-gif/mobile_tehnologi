@@ -2,7 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/order_model.dart';
-import '../models/service_price.dart';
+import '../models/service_tariff.dart';
 
 class OrderRepository {
   OrderRepository._();
@@ -37,8 +37,90 @@ class OrderRepository {
     required String startTime,
     required String endTime,
     required String note,
-    required ServicePrice price,
-    required int quantity,
+    required ServiceTariff tariff,
+    required Map<String, int> quantities,
+  }) async {
+    final uid = _uid;
+
+    if (address.trim().isEmpty || phone.trim().isEmpty) {
+      throw ArgumentError('Хаяг болон утсаа оруулна уу.');
+    }
+
+    if (tariff.serviceId != serviceId) {
+      throw ArgumentError('Үйлчилгээний тариф тохирохгүй байна.');
+    }
+
+    if (quantities.isEmpty) {
+      throw ArgumentError('Хийлгэх ажлаа сонгоно уу.');
+    }
+
+    final totalPrice = tariff.calculateTotal(quantities);
+
+    if (totalPrice <= 0 || totalPrice > 100000000) {
+      throw ArgumentError('Нийт төлбөрийн дүн буруу байна.');
+    }
+
+    final tariffItems = <Map<String, dynamic>>[];
+
+    for (final item in tariff.items) {
+      final quantity = quantities[item.id] ?? 0;
+
+      if (quantity > 0) {
+        tariffItems.add({
+          'id': item.id,
+          'unitPrice': item.unitPrice,
+          'quantity': quantity,
+        });
+      }
+    }
+
+    final orderRef = _orders.doc();
+
+    final order = OrderModel(
+      id: orderRef.id,
+      customerId: uid,
+      serviceId: serviceId,
+      date: date,
+      startTime: startTime,
+      endTime: endTime,
+    );
+
+    final batch = _db.batch();
+
+    batch.set(orderRef, {
+      ...order.toMap(),
+      'pricingType': 'tariff',
+      'unitPrice': totalPrice,
+      'unit': 'order',
+      'quantity': 1,
+      'callFee': tariff.callFee,
+      'tariffItems': tariffItems,
+      'totalPrice': totalPrice,
+    });
+
+    batch.set(_details.doc(orderRef.id), {
+      'customerId': uid,
+      'address': address.trim(),
+      'phone': phone.trim(),
+      'note': note.trim(),
+    });
+
+    await batch.commit();
+
+    return orderRef.id;
+  }
+
+  // CUSTOMER: Тарифтай захиалга үүсгэх
+  Future<String> createTariffOrder({
+    required String serviceId,
+    required String address,
+    required String phone,
+    required DateTime date,
+    required String startTime,
+    required String endTime,
+    required String note,
+    required ServiceTariff tariff,
+    required Map<String, int> quantities,
   }) async {
     final uid = _uid;
 
@@ -59,19 +141,31 @@ class OrderRepository {
 
     final batch = _db.batch();
 
-    if (price.serviceId != serviceId ||
-        quantity < 1 ||
-        quantity > 100000 ||
-        (!price.isQuantity && quantity != 1)) {
-      throw ArgumentError('Үнийн мэдээлэл буруу.');
+    final total = tariff.calculateTotal(quantities);
+
+    if (tariff.serviceId != serviceId || total <= 0) {
+      throw ArgumentError('Тариф буруу байна.');
     }
+
+    final selected = <Map<String, dynamic>>[
+      for (final item in tariff.items)
+        if ((quantities[item.id] ?? 0) > 0)
+          {
+            'id': item.id,
+            'unitPrice': item.unitPrice,
+            'quantity': quantities[item.id]!,
+          },
+    ];
+
     batch.set(orderRef, {
       ...order.toMap(),
-      'pricingType': price.pricingType,
-      'unitPrice': price.unitPrice,
-      'unit': price.unit,
-      'quantity': quantity,
-      'totalPrice': price.calculateTotal(quantity),
+      'pricingType': 'tariff',
+      'unitPrice': total,
+      'unit': 'order',
+      'quantity': 1,
+      'totalPrice': total,
+      'callFee': tariff.callFee,
+      'tariffItems': selected,
     });
 
     batch.set(_details.doc(orderRef.id), {
@@ -187,6 +281,7 @@ class OrderRepository {
     );
   }
 
+  // Захиалгын төлөв өөрчлөх
   Future<void> _changeProviderStatus({
     required String orderId,
     required String expectedStatus,
@@ -295,6 +390,7 @@ class OrderRepository {
     });
   }
 
+  // Захиалгуудыг огноогоор эрэмбэлэх
   List<OrderModel> _convertOrders(
     QuerySnapshot<Map<String, dynamic>> snapshot,
   ) {

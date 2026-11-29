@@ -1,3 +1,5 @@
+import '../../models/service_tariff.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -5,19 +7,23 @@ import 'package:flutter/material.dart';
 class DemoPaymentPanel extends StatefulWidget {
   final String orderId;
   final bool allowPay;
+
   const DemoPaymentPanel({
     super.key,
     required this.orderId,
     this.allowPay = false,
   });
+
   @override
   State<DemoPaymentPanel> createState() => _DemoPaymentPanelState();
 }
 
 class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
   bool busy = false;
+
   DocumentReference<Map<String, dynamic>> get ref =>
       FirebaseFirestore.instance.collection('orders').doc(widget.orderId);
+
   late final stream = ref.snapshots();
 
   String money(int amount) => amount.toString().replaceAllMapped(
@@ -25,14 +31,27 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
     (_) => ",",
   );
 
+  String itemTitle(dynamic id) {
+    for (final tariff in defaultTariffs) {
+      for (final item in tariff.items) {
+        if (item.id == id) {
+          return '${item.title} (${item.unit})';
+        }
+      }
+    }
+    return id.toString();
+  }
+
   Future<void> pay(int shownAmount) async {
     if (busy) return;
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Төлбөр баталгаажуулах'),
         content: Text(
-          '${money(shownAmount)} ₮-ийн туршилтын гүйлгээг баталгаажуулах уу? Бодит мөнгө шилжихгүй.',
+          '${money(shownAmount)} ₮-ийн туршилтын гүйлгээг '
+          'баталгаажуулах уу? Бодит мөнгө шилжихгүй.',
         ),
         actions: [
           TextButton(
@@ -46,11 +65,15 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
         ],
       ),
     );
+
     if (!mounted || confirmed != true || busy) return;
+
     setState(() => busy = true);
+
     try {
       await FirebaseFirestore.instance.runTransaction<void>((tx) async {
         final data = (await tx.get(ref)).data();
+
         if (data == null ||
             data['customerId'] != FirebaseAuth.instance.currentUser?.uid ||
             data['status'] != 'completed' ||
@@ -58,13 +81,16 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
             shownAmount <= 0) {
           throw StateError('Төлбөрийн нөхцөл өөрчлөгдсөн.');
         }
+
         if (data['demoPaidAt'] != null) return;
+
         tx.update(ref, {
           'demoPaidAt': FieldValue.serverTimestamp(),
           'demoPaymentAmount': shownAmount,
           'updatedAt': FieldValue.serverTimestamp(),
         });
       });
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -81,7 +107,9 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
         );
       }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+      }
     }
   }
 
@@ -94,32 +122,40 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
       if (snapshot.hasError) {
         return const Text('Төлбөрийн мэдээлэл авах боломжгүй.');
       }
+
       if (!snapshot.hasData) {
         return const LinearProgressIndicator();
       }
+
       final data = snapshot.data?.data();
       final amount = data?['totalPrice'];
+
       if (data == null || amount is! int || amount <= 0) {
         return const SizedBox.shrink();
       }
+
       final paid = data['demoPaidAt'] != null;
       final cancelled = data['status'] == 'cancelled';
       final completed = data['status'] == 'completed';
+
       final canPay =
           widget.allowPay &&
           !paid &&
           completed &&
           data['customerId'] == FirebaseAuth.instance.currentUser?.uid;
+
       final color = paid
           ? const Color(0xFF15803D)
           : cancelled
           ? const Color(0xFF64748B)
           : const Color(0xFFB45309);
+
       final status = paid
           ? 'Төлөгдсөн'
           : cancelled
           ? 'Цуцлагдсан'
           : 'Төлөгдөөгүй';
+
       return Container(
         width: double.infinity,
         margin: const EdgeInsets.symmetric(vertical: 10),
@@ -139,7 +175,9 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
                   color: Color(0xFF078FD3),
                   size: 21,
                 ),
+
                 SizedBox(width: 8),
+
                 Expanded(
                   child: Text(
                     'Төлбөрийн мэдээлэл',
@@ -151,12 +189,16 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
                 ),
               ],
             ),
+
             const SizedBox(height: 12),
+
             const Text(
               'Үйлчилгээний нийт төлбөр',
               style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
             ),
+
             const SizedBox(height: 4),
+
             Text(
               '${money(amount)} ₮',
               style: const TextStyle(
@@ -165,7 +207,31 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
                 color: Color(0xFF183451),
               ),
             ),
+
+            // Үйлчилгээний үнийн задаргаа
+            if (data['pricingType'] == 'tariff' &&
+                data['tariffItems'] is List) ...[
+              const Divider(),
+
+              for (final line in (data['tariffItems'] as List).whereType<Map>())
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    '${itemTitle(line['id'])}: '
+                    '${line['quantity']} × '
+                    '${money(line['unitPrice'] as int)} ₮',
+                  ),
+                ),
+
+              Text(
+                'Дуудлагын төлбөр: '
+                '${money(data['callFee'] as int)} ₮',
+              ),
+            ],
+
             const SizedBox(height: 10),
+
+            // Төлбөрийн төлөв
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
               decoration: BoxDecoration(
@@ -184,7 +250,9 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
                     color: color,
                     size: 16,
                   ),
+
                   const SizedBox(width: 6),
+
                   Text(
                     status,
                     style: TextStyle(color: color, fontWeight: FontWeight.w700),
@@ -192,7 +260,10 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
                 ],
               ),
             ),
+
             const SizedBox(height: 8),
+
+            // Төлбөрийн төлөвийн тайлбар
             Text(
               paid
                   ? 'Туршилтын гүйлгээ баталгаажсан.'
@@ -205,18 +276,23 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
                   : 'Хэрэглэгчийн төлбөрийг хүлээж байна.',
               style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
             ),
+
+            // Зөвхөн Customer төлбөр төлөх боломжтой
             if (canPay) ...[
               const SizedBox(height: 12),
+
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
                   onPressed: busy ? null : () => pay(amount),
                   icon: const Icon(Icons.payment),
-                  label: Text(busy ? 'Баталгаажуулж байна…' : 'Төлбөр төлөх'),
+                  label: Text(busy ? 'Баталгаажуулж байна...' : 'Төлбөр төлөх'),
                 ),
               ),
             ],
+
             const SizedBox(height: 8),
+
             const Text(
               'Туршилтын горим',
               style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
