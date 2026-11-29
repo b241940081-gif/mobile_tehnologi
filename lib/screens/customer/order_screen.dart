@@ -9,6 +9,7 @@ import '../../data/mock_services.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../services/location_service.dart';
+import '../../services/smart_matching_service.dart';
 
 class OrderScreen extends StatefulWidget {
   final ServiceItem service;
@@ -122,15 +123,6 @@ class _OrderScreenState extends State<OrderScreen> {
 
   void changeQuantity(String id, int value) {
     if (isSubmitting) return;
-    if (isUrgent) {
-      if (customerLocation == null) {
-        message('Эхлээд GPS байршлаа тодорхойлно уу.');
-        return;
-      }
-
-      message('Smart Matching систем хараахан идэвхжээгүй байна.');
-      return;
-    }
 
     setState(() {
       if (value <= 0) {
@@ -179,9 +171,158 @@ class _OrderScreenState extends State<OrderScreen> {
     });
   }
 
+  Future<void> searchNearestProviders() async {
+    if (isSubmitting || isLocating) return;
+
+    final location = customerLocation;
+
+    if (location == null) {
+      message('Эхлээд GPS байршлаа тодорхойлно уу.');
+      return;
+    }
+
+    if (!MockServices.instance.isActive(widget.service.id)) {
+      message('Үйлчилгээ идэвхгүй байна.');
+      return;
+    }
+
+    setState(() => isSubmitting = true);
+
+    try {
+      final matching = SmartMatchingService.instance;
+
+      final candidates = await matching.loadCandidates(
+        serviceId: widget.service.id,
+        busyProviderIds: const <String>{},
+      );
+      debugPrint('========== MATCHING DEBUG ==========');
+
+      debugPrint('Service ID: ${widget.service.id}');
+
+      debugPrint('Firebase candidates: ${candidates.length}');
+
+      for (final candidate in candidates) {
+        final distance = LocationService.instance.distanceInKm(
+          startLatitude: location.latitude,
+          startLongitude: location.longitude,
+          endLatitude: candidate.latitude,
+          endLongitude: candidate.longitude,
+        );
+
+        final age = DateTime.now().difference(candidate.updatedAt).inSeconds;
+
+        debugPrint('Available: ${candidate.isAvailable}');
+        debugPrint('Services: ${candidate.serviceIds}');
+        debugPrint('Location age: $age seconds');
+        debugPrint('Distance: ${distance.toStringAsFixed(2)} km');
+      }
+
+      debugPrint('====================================');
+      final results = matching.findProviders(
+        serviceId: widget.service.id,
+        customerLatitude: location.latitude,
+        customerLongitude: location.longitude,
+        candidates: candidates,
+      );
+
+      if (!mounted) return;
+
+      if (results.isEmpty) {
+        message('10 км дотор тохирох үйлчилгээ үзүүлэгч олдсонгүй.');
+        return;
+      }
+
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
+            title: const Row(
+              children: [
+                Icon(Icons.bolt_rounded, color: Color(0xFF078FD3)),
+                SizedBox(width: 8),
+                Expanded(child: Text('Smart Matching')),
+              ],
+            ),
+            content: SizedBox(
+              width: 400,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${results.length} боломжит Provider олдлоо.',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 16),
+                    ...results.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final result = entry.value;
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: index == 0
+                              ? const Color(0xFFF0FDF4)
+                              : const Color(0xFFF1F7FC),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: index == 0
+                                ? const Color(0xFF16A34A)
+                                : const Color(0xFF078FD3),
+                            foregroundColor: Colors.white,
+                            child: Text('${index + 1}'),
+                          ),
+                          title: Text('Үйлчилгээ үзүүлэгч ${index + 1}'),
+                          subtitle: Text(
+                            index == 0
+                                ? 'Хамгийн ойр сонголт'
+                                : 'Дараагийн сонголт',
+                          ),
+                          trailing: Text(
+                            '~${result.distanceKm.toStringAsFixed(1)} км',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Хаах'),
+              ),
+            ],
+          );
+        },
+      );
+    } catch (error) {
+      debugPrint('SMART MATCHING ERROR: $error');
+
+      if (!mounted) return;
+
+      message('Provider хайхад алдаа гарлаа: $error');
+    } finally {
+      if (mounted) {
+        setState(() => isSubmitting = false);
+      }
+    }
+  }
+
   Future<void> submitOrder(ServiceTariff tariff) async {
     if (isSubmitting) return;
 
+    if (isUrgent) {
+      await searchNearestProviders();
+      return;
+    }
     if (!MockServices.instance.isActive(widget.service.id)) {
       message('Үйлчилгээ одоогоор идэвхгүй байна.');
       return;
@@ -320,11 +461,17 @@ class _OrderScreenState extends State<OrderScreen> {
 
                     const SizedBox(height: 24),
 
-                    sectionTitle(
-                      'Өдөр, цаг сонгох',
-                      'Үйлчилгээ авах боломжтой хугацаа',
-                      Icons.calendar_month_outlined,
-                    ),
+                    if (!isUrgent) ...[
+                      sectionTitle(
+                        'Өдөр, цаг сонгох',
+                        'Үйлчилгээ авах боломжтой хугацаа',
+                        Icons.calendar_month_outlined,
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      scheduleCard(),
+                    ],
 
                     const SizedBox(height: 14),
 
@@ -1020,9 +1167,9 @@ class _OrderScreenState extends State<OrderScreen> {
                                   strokeWidth: 2,
                                 ),
                               )
-                            : const Text(
-                                'Захиалах →',
-                                style: TextStyle(
+                            : Text(
+                                isUrgent ? 'Provider хайх →' : 'Захиалах →',
+                                style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w800,
                                 ),

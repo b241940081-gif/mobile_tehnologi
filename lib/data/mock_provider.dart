@@ -22,6 +22,7 @@ class MockProvider extends ChangeNotifier {
 
   int _version = 0;
   String? _uid;
+  String? get currentProviderUid => _uid;
 
   String name = '';
   String phone = '';

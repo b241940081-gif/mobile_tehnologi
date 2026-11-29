@@ -336,7 +336,50 @@ match /provider_locations/{providerId} {
   allow delete: if isOwner(providerId)
     && hasRole('provider');
 }
+match /provider_matching/{providerId} {
 
+  function validMatchingData() {
+    let data = request.resource.data;
+    let provider = get(
+      /databases/$(database)/documents/providers/$(providerId)
+    ).data;
+
+    return data.keys().hasAll([
+      'latitudeCell',
+      'longitudeCell',
+      'serviceIds',
+      'isAvailable',
+      'updatedAt'
+    ])
+    && data.keys().hasOnly([
+      'latitudeCell',
+      'longitudeCell',
+      'serviceIds',
+      'isAvailable',
+      'updatedAt'
+    ])
+    && data.latitudeCell is int
+    && data.latitudeCell >= -9000
+    && data.latitudeCell <= 9000
+    && data.longitudeCell is int
+    && data.longitudeCell >= -18000
+    && data.longitudeCell <= 18000
+    && data.serviceIds == provider.serviceIds
+    && data.isAvailable == true
+    && provider.isAvailable == true
+    && data.updatedAt == request.time;
+  }
+
+allow read: if isOwner(providerId)
+  || isAdmin()
+  || hasRole('customer');
+  allow create, update: if isOwner(providerId)
+    && hasRole('provider')
+    && validMatchingData();
+
+  allow delete: if isOwner(providerId)
+    && hasRole('provider');
+}
     // PROVIDERS
     match /providers/{providerId} {
 
