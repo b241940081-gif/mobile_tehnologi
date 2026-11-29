@@ -1,58 +1,56 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tusgo_v2/data/mock_provider.dart';
-import 'package:tusgo_v2/data/mock_services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tusgo_v2/models/service_item.dart';
 
+// Pure catalog tests: no Firebase app or network is required.
+// Admin activation and provider selection are integration behaviors and
+// must be verified against the Firebase Emulator, not by editing local state.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUpAll(() {
-    SharedPreferences.setMockInitialValues({});
-  });
-  group('TusGo Service Tests', () {
-    test('Admin can disable and enable a service', () {
-      final services = MockServices.instance;
+  group('TusGo Service Catalog Tests', () {
+    test('The catalog contains exactly 14 services', () {
+      expect(services, hasLength(14));
+    });
 
-      // Эхний төлөвийг хадгалах
-      final wasActive = services.isActive('water');
+    test('Service IDs are unique and non-empty', () {
+      final ids = services.map((service) => service.id).toList();
 
-      try {
-        // Үйлчилгээг идэвхгүй болгох
-        services.setActive('water', false);
+      expect(ids.every((id) => id.trim().isNotEmpty), isTrue);
+      expect(ids.toSet().length, ids.length);
+    });
 
-        expect(services.isActive('water'), false);
-
-        // Үйлчилгээг идэвхжүүлэх
-        services.setActive('water', true);
-
-        expect(services.isActive('water'), true);
-      } finally {
-        // Өмнөх төлөвт буцаах
-        services.setActive('water', wasActive);
+    test('Every service has display information', () {
+      for (final service in services) {
+        expect(service.title.trim(), isNotEmpty, reason: service.id);
+        expect(service.description.trim(), isNotEmpty, reason: service.id);
       }
     });
 
-    test('Provider can select and deselect a service', () {
-      final provider = MockProvider.instance;
+    test('All expected service IDs exist', () {
+      const expectedIds = <String>{
+        'water',
+        'fuel',
+        'waste',
+        'electric',
+        'packing',
+        'grass',
+        'cleaning',
+        'babysitting',
+        'plumbing',
+        'furniture',
+        'moving',
+        'window_cleaning',
+        'yard_cleaning',
+        'snow_removal',
+      };
 
-      final wasSelected = provider.provides('water');
+      expect(services.map((service) => service.id).toSet(), expectedIds);
+    });
 
-      try {
-        // Сонголтыг өөрчлөх
-        provider.toggleService('water');
+    test('Water delivery is available in the service catalog', () {
+      final water = services.singleWhere((service) => service.id == 'water');
 
-        expect(provider.provides('water'), !wasSelected);
-
-        // Буцааж өөрчлөх
-        provider.toggleService('water');
-
-        expect(provider.provides('water'), wasSelected);
-      } finally {
-        // Алдаа гарсан ч эхний төлөвийг сэргээх
-        if (provider.provides('water') != wasSelected) {
-          provider.toggleService('water');
-        }
-      }
+      expect(water.title, 'Ус хүргэлт');
     });
   });
 }
