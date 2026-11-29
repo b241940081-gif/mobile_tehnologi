@@ -196,8 +196,51 @@ match /users/{userId}/notifications/{notificationId} {
   allow read: if request.auth != null
     && request.auth.uid == userId;
 
-  allow create: if request.auth != null
-    && validNotification();
+ function validNewOrderNotification() {
+  let n = request.resource.data;
+
+  let order = get(
+    /databases/$(database)/documents/orders/$(n.orderId)
+  ).data;
+
+  return isOwner(userId)
+    && n.keys().hasAll([
+      'orderId',
+      'event',
+      'title',
+      'message',
+      'role',
+      'isRead',
+      'createdAt'
+    ])
+    && n.keys().hasOnly([
+      'orderId',
+      'event',
+      'title',
+      'message',
+      'role',
+      'isRead',
+      'createdAt'
+    ])
+    && n.orderId is string
+    && n.event == 'new_order'
+    && notificationId == n.orderId + '_new_order'
+    && n.role == 'provider'
+    && n.isRead == false
+    && n.createdAt == request.time
+    && order.status == 'pending'
+    && order.providerId == null
+    && eligibleProvider(order.serviceId)
+    && activeService(order.serviceId)
+    && n.title == 'Шинэ захиалга ирлээ'
+    && n.message == 'Таны үзүүлдэг үйлчилгээнд шинэ захиалга бүртгэгдлээ.';
+}
+
+allow create: if request.auth != null
+  && (
+    validNewOrderNotification()
+    || validNotification()
+  );
 
   allow update: if request.auth != null
     && request.auth.uid == userId

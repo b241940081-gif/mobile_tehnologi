@@ -5,6 +5,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../services/notification_repository.dart';
+import '../services/auth_service.dart';
+import 'mock_orders.dart';
+import 'mock_services.dart';
 
 enum NotificationRole { customer, provider }
 
@@ -53,11 +56,12 @@ class MockNotifications extends ChangeNotifier {
 
   static final MockNotifications instance = MockNotifications._();
 
-  final NotificationRepository _repository = NotificationRepository.instance;
-
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final _repository = NotificationRepository.instance;
+  final _auth = FirebaseAuth.instance;
+  final _db = FirebaseFirestore.instance;
 
   final List<AppNotification> _notifications = [];
+  final Set<String> _processing = {};
 
   StreamSubscription<User?>? _authSubscription;
 
@@ -66,26 +70,34 @@ class MockNotifications extends ChangeNotifier {
 
   int _session = 0;
 
+  String? _providerUid;
+
+  bool _notificationsReady = false;
   bool isLoading = false;
 
   String? error;
 
-  // Firebase Authentication болон мэдэгдлийг холбох
   Future<void> loadNotifications() async {
     if (_authSubscription != null) return;
+
+    MockOrders.instance.addListener(_syncNewOrders);
+    MockServices.instance.addListener(_syncNewOrders);
 
     _authSubscription = _auth.authStateChanges().listen((user) {
       unawaited(_connect(user));
     });
   }
 
-  // Хэрэглэгч солигдоход мэдэгдлийг шинэчлэх
   Future<void> _connect(User? user) async {
     final session = ++_session;
 
     final previous = _notificationSubscription;
-    _notificationSubscription = null;
 
+    _notificationSubscription = null;
+    _providerUid = null;
+    _notificationsReady = false;
+
+    _processing.clear();
     _notifications.clear();
 
     error = null;
@@ -95,53 +107,157 @@ class MockNotifications extends ChangeNotifier {
 
     await previous?.cancel();
 
-    if (session != _session) return;
+    if (session != _session || user == null) return;
 
-    if (user == null || _auth.currentUser?.uid != user.uid) {
+    try {
+      final profile = await AuthService.instance.getUserData(user.uid);
+
+      if (session != _session || _auth.currentUser?.uid != user.uid) {
+        return;
+      }
+
+      if (profile.isProvider) {
+        _providerUid = user.uid;
+      }
+
+      _notificationSubscription = _repository.watchNotifications().listen(
+        (snapshot) {
+          if (session != _session || _auth.currentUser?.uid != user.uid) {
+            return;
+          }
+
+          _notifications
+            ..clear()
+            ..addAll(snapshot.docs.map(AppNotification.fromFirestore));
+
+          _notifications.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+          _notificationsReady = true;
+          isLoading = false;
+          error = null;
+
+          notifyListeners();
+          _syncNewOrders();
+        },
+        onError: (Object exception) {
+          if (session != _session) return;
+
+          _notificationsReady = false;
+          isLoading = false;
+          error = 'Мэдэгдэл авах боломжгүй байна.';
+
+          debugPrint('Notification error: $exception');
+
+          notifyListeners();
+        },
+      );
+    } catch (exception) {
+      if (session != _session) return;
+
+      isLoading = false;
+      error = 'Мэдэгдэл ачаалахад алдаа гарлаа.';
+
+      debugPrint('Notification connection: $exception');
+
+      notifyListeners();
+    }
+  }
+
+  // Provider-д боломжит шинэ захиалгыг мэдэгдэх
+  void _syncNewOrders() {
+    final uid = _providerUid;
+
+    if (uid == null || _auth.currentUser?.uid != uid || !_notificationsReady) {
       return;
     }
 
-    // Firestore-оос бодит цагийн горимоор авах
-    _notificationSubscription = _repository.watchNotifications().listen(
-      (snapshot) {
-        if (session != _session || _auth.currentUser?.uid != user.uid) {
-          return;
-        }
+    for (final order in MockOrders.instance.orders) {
+      if (order.status != OrderStatus.pending ||
+          order.providerId != null ||
+          order.createdAt == null ||
+          !MockServices.instance.isActive(order.serviceId)) {
+        continue;
+      }
 
-        _notifications
-          ..clear()
-          ..addAll(snapshot.docs.map(AppNotification.fromFirestore));
+      final notificationId = '${order.id}_new_order';
 
-        _notifications.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final exists = _notifications.any(
+        (notification) => notification.id == notificationId,
+      );
 
-        isLoading = false;
-        error = null;
+      if (exists || _processing.contains(notificationId)) {
+        continue;
+      }
 
-        notifyListeners();
-      },
-      onError: (Object exception) {
-        if (session != _session || _auth.currentUser?.uid != user.uid) {
-          return;
-        }
+      _processing.add(notificationId);
 
-        isLoading = false;
-        error = 'Мэдэгдэл авах боломжгүй байна.';
-
-        debugPrint('Notification error: $exception');
-
-        notifyListeners();
-      },
-    );
+      unawaited(
+        _createNewOrderNotification(uid, order.id, notificationId, _session),
+      );
+    }
   }
 
-  // Тухайн хэрэглэгчийн мэдэгдлийн жагсаалт
+  Future<void> _createNewOrderNotification(
+    String uid,
+    String orderId,
+    String notificationId,
+    int session,
+  ) async {
+    final ref = _repository.notificationRef(
+      recipientId: uid,
+      orderId: orderId,
+      event: 'new_order',
+    );
+
+    try {
+      await _db.runTransaction<void>((transaction) async {
+        if (session != _session || _auth.currentUser?.uid != uid) {
+          return;
+        }
+
+        final existing = await transaction.get(ref);
+
+        if (existing.exists) return;
+
+        final order = await transaction.get(
+          _db.collection('orders').doc(orderId),
+        );
+
+        final data = order.data();
+
+        if (data == null ||
+            data['status'] != 'pending' ||
+            data['providerId'] != null ||
+            session != _session ||
+            _auth.currentUser?.uid != uid) {
+          return;
+        }
+
+        _repository.addOrderNotification(
+          transaction: transaction,
+          recipientId: uid,
+          orderId: orderId,
+          event: 'new_order',
+          title: 'Шинэ захиалга ирлээ',
+          message: 'Таны үзүүлдэг үйлчилгээнд шинэ захиалга бүртгэгдлээ.',
+          role: 'provider',
+        );
+      });
+    } catch (exception) {
+      debugPrint('New order notification: $exception');
+    } finally {
+      if (session == _session) {
+        _processing.remove(notificationId);
+      }
+    }
+  }
+
   List<AppNotification> forRole(NotificationRole role) {
     return _notifications
         .where((notification) => notification.role == role)
         .toList();
   }
 
-  // Уншаагүй мэдэгдлийн тоо
   int unreadCount(NotificationRole role) {
     return _notifications
         .where(
@@ -150,7 +266,6 @@ class MockNotifications extends ChangeNotifier {
         .length;
   }
 
-  // Нэг мэдэгдлийг уншсан болгох
   Future<void> markAsRead(String id) async {
     final exists = _notifications.any(
       (notification) => notification.id == id && !notification.isRead,
@@ -173,10 +288,10 @@ class MockNotifications extends ChangeNotifier {
     }
   }
 
-  // Бүх мэдэгдлийг уншсан болгох
   Future<void> markAllAsRead(NotificationRole role) async {
-    if (_auth.currentUser == null) return;
-    if (unreadCount(role) == 0) return;
+    if (_auth.currentUser == null || unreadCount(role) == 0) {
+      return;
+    }
 
     final session = _session;
 
@@ -196,6 +311,9 @@ class MockNotifications extends ChangeNotifier {
   @override
   void dispose() {
     _session++;
+
+    MockOrders.instance.removeListener(_syncNewOrders);
+    MockServices.instance.removeListener(_syncNewOrders);
 
     _authSubscription?.cancel();
     _notificationSubscription?.cancel();

@@ -48,6 +48,8 @@ extension OrderStatusInfo on OrderStatus {
 // Захиалгын модель
 class MockOrder {
   final String id;
+  final String serviceId;
+  final DateTime? createdAt;
   final String service;
   String address;
   String phone;
@@ -76,6 +78,8 @@ class MockOrder {
 
   MockOrder({
     required this.id,
+    this.serviceId = '',
+    this.createdAt,
     required this.service,
     required this.icon,
     required this.address,
@@ -105,6 +109,8 @@ class MockOrder {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'serviceId': serviceId,
+      'createdAt': createdAt?.toIso8601String(),
       'service': service,
       'address': address,
       'phone': phone,
@@ -136,6 +142,8 @@ class MockOrder {
 
     return MockOrder(
       id: json['id'] as String,
+      serviceId: json['serviceId'] as String? ?? '',
+      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? ''),
       service: json['service'] as String,
       icon: _iconForService(json['service'] as String),
       address: json['address'] as String,
@@ -312,6 +320,8 @@ class MockOrders extends ChangeNotifier {
             : data['status'];
         return MockOrder(
           id: doc.id,
+          serviceId: data['serviceId'] as String,
+          createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
           service: service.title,
           icon: service.icon,
           address:
