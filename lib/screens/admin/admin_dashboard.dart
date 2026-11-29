@@ -5,6 +5,7 @@ import '../../data/mock_orders.dart';
 import '../auth/login_screen.dart';
 import 'admin_feedback_screen.dart';
 import 'admin_orders_screen.dart';
+import 'admin_finance_screen.dart';
 import 'admin_services_screen.dart';
 
 class AdminDashboard extends StatelessWidget {
@@ -204,6 +205,20 @@ class AdminDashboard extends StatelessWidget {
                       context,
                       MaterialPageRoute(
                         builder: (_) => const AdminOrdersScreen(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 11),
+                  _actionCard(
+                    context,
+                    title: 'Санхүүгийн тайлан',
+                    subtitle: 'Төлбөрийн тойм, гүйлгээний түүх',
+                    icon: Icons.account_balance_wallet_rounded,
+                    color: _blue,
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const AdminFinanceScreen(),
                       ),
                     ),
                   ),
