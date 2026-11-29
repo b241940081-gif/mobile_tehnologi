@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../services/order_repository.dart';
+import '../../services/pricing_repository.dart';
+import '../../models/service_price.dart';
 import '../../data/mock_services.dart';
 import '../../models/service_item.dart';
 
@@ -17,6 +19,16 @@ class OrderScreen extends StatefulWidget {
 class _OrderScreenState extends State<OrderScreen> {
   final formKey = GlobalKey<FormState>();
   bool isSubmitting = false;
+  final quantityController = TextEditingController(text: '1');
+  late final Stream<ServicePrice?> priceStream;
+  ServicePrice? currentPrice;
+
+  @override
+  void initState() {
+    super.initState();
+    priceStream = PricingRepository.instance.watchPrice(widget.service.id);
+  }
+
   final addressController = TextEditingController();
   final phoneController = TextEditingController();
   final noteController = TextEditingController();
@@ -27,6 +39,7 @@ class _OrderScreenState extends State<OrderScreen> {
 
   @override
   void dispose() {
+    quantityController.dispose();
     addressController.dispose();
     phoneController.dispose();
     noteController.dispose();
@@ -116,6 +129,29 @@ class _OrderScreenState extends State<OrderScreen> {
       return;
     }
 
+    final price = currentPrice;
+    final quantity = price?.isQuantity == true
+        ? int.tryParse(quantityController.text.trim())
+        : 1;
+    if (price == null ||
+        quantity == null ||
+        quantity < 1 ||
+        quantity > 100000) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Үнэ болон тоо хэмжээг шалгана уу.')),
+      );
+      return;
+    }
+    if (price.isQuote) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Үнийн саналын захиалга дараагийн шинэчлэлтээр идэвхжинэ.',
+          ),
+        ),
+      );
+      return;
+    }
     setState(() => isSubmitting = true);
 
     try {
@@ -127,6 +163,8 @@ class _OrderScreenState extends State<OrderScreen> {
         startTime: formatTime(startTime),
         endTime: formatTime(endTime),
         note: noteController.text,
+        price: price,
+        quantity: quantity,
       );
 
       if (!mounted) return;
@@ -223,6 +261,8 @@ class _OrderScreenState extends State<OrderScreen> {
                 const SizedBox(height: 15),
                 _contactCard(),
                 const SizedBox(height: 24),
+                _pricingCard(),
+                const SizedBox(height: 24),
                 _noticeCard(),
                 const SizedBox(height: 24),
                 _submitButton(),
@@ -242,6 +282,80 @@ class _OrderScreenState extends State<OrderScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _pricingCard() {
+    return StreamBuilder<ServicePrice?>(
+      stream: priceStream,
+      builder: (context, snapshot) {
+        currentPrice = snapshot.hasError ? null : snapshot.data;
+        final price = currentPrice;
+        if (price == null) {
+          return Text(
+            snapshot.hasError
+                ? 'Үнэ ачаалахад алдаа гарлаа.'
+                : snapshot.connectionState == ConnectionState.waiting
+                ? 'Үнэ ачаалж байна...'
+                : 'Үнэ тохируулаагүй байна.',
+          );
+        }
+        final quantity = int.tryParse(quantityController.text.trim()) ?? 0;
+        final valid = quantity > 0 && quantity <= 100000;
+        final total = price.isQuantity && !valid
+            ? null
+            : price.calculateTotal(price.isQuantity ? quantity : 1);
+        return Container(
+          padding: const EdgeInsets.all(18),
+          decoration: _cardDecoration(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Үнийн мэдээлэл',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                price.isQuote
+                    ? 'Үйлчилгээ үзүүлэгч үнэ санал болгоно.'
+                    : '${price.unitPrice} ₮ / ${price.unit}',
+              ),
+              if (price.isQuantity) ...[
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: quantityController,
+                  enabled: !isSubmitting,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Тоо хэмжээ (${price.unit})',
+                  ),
+                  onChanged: (_) => setState(() {}),
+                  validator: (value) {
+                    final n = int.tryParse(value?.trim() ?? '');
+                    return n == null || n < 1 || n > 100000
+                        ? '1–100000 бүхэл тоо оруулна уу.'
+                        : null;
+                  },
+                ),
+              ],
+              const SizedBox(height: 12),
+              Text(
+                total == null
+                    ? (price.isQuote
+                          ? 'Нийт үнэ: тохиролцоно'
+                          : 'Тоо хэмжээ буруу')
+                    : 'Нийт үнэ: $total ₮',
+                style: const TextStyle(
+                  color: AppColors.primary,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

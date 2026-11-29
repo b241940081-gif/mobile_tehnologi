@@ -1,4 +1,3 @@
-
 rules_version = '2';
 
 service cloud.firestore {
@@ -234,6 +233,17 @@ function validTime(value) {
 
 match /orders/{orderId} {
 
+  function validOrderPrice(data) {
+    let price = get(/databases/$(database)/documents/service_prices/$(data.serviceId)).data;
+    return data.pricingType == price.pricingType
+      && data.unitPrice == price.unitPrice
+      && data.unit == price.unit
+      && data.quantity is int && data.quantity >= 1 && data.quantity <= 100000
+      && ((price.pricingType == 'quantity' && data.totalPrice is int && data.totalPrice == price.unitPrice * data.quantity)
+        || (price.pricingType == 'fixed' && data.quantity == 1 && data.totalPrice == price.unitPrice)
+        || (price.pricingType == 'quote' && data.quantity == 1 && data.totalPrice == null));
+  }
+
   function validNewOrder() {
     let data = request.resource.data;
 
@@ -241,18 +251,20 @@ match /orders/{orderId} {
       'customerId', 'providerId', 'serviceId',
       'date', 'startTime', 'endTime',
       'arrivalTime', 'status', 'rating',
-      'createdAt', 'updatedAt'
+      'createdAt', 'updatedAt', 'pricingType', 'unitPrice', 'unit', 'quantity', 'totalPrice'
     ])
     && data.keys().hasOnly([
       'customerId', 'providerId', 'serviceId',
       'date', 'startTime', 'endTime',
       'arrivalTime', 'status', 'rating',
-      'createdAt', 'updatedAt'
+      'createdAt', 'updatedAt', 'pricingType', 'unitPrice', 'unit', 'quantity', 'totalPrice'
     ])
     && data.customerId == request.auth.uid
     && data.providerId == null
     && data.serviceId is string
     && activeService(data.serviceId)
+    && validOrderPrice(data)
+    && data.pricingType != 'quote'
     && data.date is timestamp
     && validTime(data.startTime)
     && validTime(data.endTime)
@@ -300,6 +312,7 @@ match /orders/{orderId} {
       && (
         (
           old.status == 'accepted'
+          && old.get('pricingType', '') != 'quote'
           && next.status == 'in_progress'
         )
         ||

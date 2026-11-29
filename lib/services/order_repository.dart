@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/order_model.dart';
+import '../models/service_price.dart';
 
 class OrderRepository {
   OrderRepository._();
@@ -36,6 +37,8 @@ class OrderRepository {
     required String startTime,
     required String endTime,
     required String note,
+    required ServicePrice price,
+    required int quantity,
   }) async {
     final uid = _uid;
 
@@ -56,7 +59,20 @@ class OrderRepository {
 
     final batch = _db.batch();
 
-    batch.set(orderRef, order.toMap());
+    if (price.serviceId != serviceId ||
+        quantity < 1 ||
+        quantity > 100000 ||
+        (!price.isQuantity && quantity != 1)) {
+      throw ArgumentError('Үнийн мэдээлэл буруу.');
+    }
+    batch.set(orderRef, {
+      ...order.toMap(),
+      'pricingType': price.pricingType,
+      'unitPrice': price.unitPrice,
+      'unit': price.unit,
+      'quantity': quantity,
+      'totalPrice': price.calculateTotal(quantity),
+    });
 
     batch.set(_details.doc(orderRef.id), {
       'customerId': uid,
