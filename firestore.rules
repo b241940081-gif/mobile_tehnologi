@@ -1,0 +1,442 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid))
+          .data.role == 'admin';
+    }
+
+    // USERS
+    match /users/{userId} {
+
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasAll([
+          'uid', 'name', 'email', 'phone',
+          'role', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'name', 'email', 'phone',
+          'role', 'createdAt'
+        ])
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string
+        && request.resource.data.phone is string
+        && request.resource.data.role in ['customer', 'provider']
+        && request.resource.data.createdAt == request.time;
+
+      allow read: if isOwner(userId);
+
+      allow update: if isOwner(userId)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly(['name', 'phone'])
+        && request.resource.data.name is string
+        && request.resource.data.phone is string;
+
+      allow delete: if false;
+    }
+
+    // SERVICES
+    match /services/{serviceId} {
+
+      function validService() {
+        let data = request.resource.data;
+
+        return data.keys().hasAll([
+          'title', 'description', 'imagePath',
+          'isActive', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'imagePath',
+          'isActive', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string
+        && data.description is string
+        && data.imagePath is string
+        && data.isActive is bool
+        && data.sortOrder is int
+        && data.sortOrder > 0
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+      }
+
+      allow read: if isSignedIn();
+
+      allow create: if isAdmin()
+        && validService()
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if isAdmin()
+        && validService()
+        && request.resource.data.createdAt
+          == resource.data.createdAt;
+
+      allow delete: if false;
+    }
+    match /service_prices/{serviceId} {
+
+  function validPrice() {
+    let data = request.resource.data;
+
+    return exists(
+      /databases/$(database)/documents/services/$(serviceId)
+    )
+    && data.keys().hasAll([
+      'pricingType',
+      'unitPrice',
+      'unit',
+      'updatedAt'
+    ])
+    && data.keys().hasOnly([
+      'pricingType',
+      'unitPrice',
+      'unit',
+      'updatedAt'
+    ])
+    && data.pricingType in [
+      'fixed', 'quantity', 'quote'
+    ]
+    && data.unitPrice is int
+    && data.unitPrice <= 100000000
+    && (
+      (data.pricingType == 'quote'
+        && data.unitPrice == 0)
+      ||
+      (data.pricingType != 'quote'
+        && data.unitPrice > 0)
+    )
+    && data.unit is string
+    && data.unit.size() > 0
+    && data.unit.size() <= 30
+    && data.updatedAt == request.time;
+  }
+
+  allow read: if isSignedIn();
+
+  allow create, update:
+    if isAdmin() && validPrice();
+
+  allow delete: if false;
+}
+
+    // PROVIDERS
+    match /providers/{providerId} {
+
+      function isProviderOwner() {
+        return isOwner(providerId)
+          && get(/databases/$(database)/documents/users/$(providerId))
+            .data.role == 'provider';
+      }
+
+      function validProvider() {
+        let data = request.resource.data;
+
+        return data.keys().hasAll([
+          'uid',
+          'description',
+          'serviceIds',
+          'isAvailable',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'description',
+          'serviceIds',
+          'isAvailable',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == providerId
+        && data.description is string
+        && data.description.size() <= 1000
+        && data.serviceIds is list
+        && data.serviceIds.size() <= 14
+        && data.serviceIds.hasOnly([
+          'water',
+          'fuel',
+          'waste',
+          'electric',
+          'packing',
+          'grass',
+          'cleaning',
+          'babysitting',
+          'plumbing',
+          'furniture',
+          'moving',
+          'window_cleaning',
+          'yard_cleaning',
+          'snow_removal'
+        ])
+        && data.serviceIds.toSet().size()
+          == data.serviceIds.size()
+        && data.isAvailable is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+      }
+
+      allow read: if isProviderOwner() || isAdmin();
+
+      allow create: if isProviderOwner()
+        && validProvider()
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if isProviderOwner()
+        && validProvider()
+        && request.resource.data.createdAt
+          == resource.data.createdAt;
+
+      allow delete: if false;
+    }
+
+// ORDER HELPERS
+
+function hasRole(role) {
+  return isSignedIn()
+    && get(/databases/$(database)/documents/users/$(request.auth.uid))
+      .data.role == role;
+}
+
+function activeService(serviceId) {
+  return get(/databases/$(database)/documents/services/$(serviceId))
+    .data.isActive == true;
+}
+
+function eligibleProvider(serviceId) {
+  let provider = get(
+    /databases/$(database)/documents/providers/$(request.auth.uid)
+  ).data;
+
+  return hasRole('provider')
+    && provider.isAvailable == true
+    && serviceId in provider.serviceIds;
+}
+
+function validTime(value) {
+  return value is string
+    && value.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+}
+
+// ORDERS
+
+match /orders/{orderId} {
+
+  function validNewOrder() {
+    let data = request.resource.data;
+
+    return data.keys().hasAll([
+      'customerId', 'providerId', 'serviceId',
+      'date', 'startTime', 'endTime',
+      'arrivalTime', 'status', 'rating',
+      'createdAt', 'updatedAt'
+    ])
+    && data.keys().hasOnly([
+      'customerId', 'providerId', 'serviceId',
+      'date', 'startTime', 'endTime',
+      'arrivalTime', 'status', 'rating',
+      'createdAt', 'updatedAt'
+    ])
+    && data.customerId == request.auth.uid
+    && data.providerId == null
+    && data.serviceId is string
+    && activeService(data.serviceId)
+    && data.date is timestamp
+    && validTime(data.startTime)
+    && validTime(data.endTime)
+    && data.startTime < data.endTime
+    && data.arrivalTime == null
+    && data.status == 'pending'
+    && data.rating == null
+    && data.createdAt == request.time
+    && data.updatedAt == request.time
+    && existsAfter(
+      /databases/$(database)/documents/order_details/$(orderId)
+    )
+    && getAfter(
+      /databases/$(database)/documents/order_details/$(orderId)
+    ).data.customerId == request.auth.uid;
+  }
+
+  function acceptOrder() {
+    let old = resource.data;
+    let next = request.resource.data;
+
+    return eligibleProvider(old.serviceId)
+      && activeService(old.serviceId)
+      && old.status == 'pending'
+      && old.providerId == null
+      && next.providerId == request.auth.uid
+      && next.status == 'accepted'
+      && validTime(next.arrivalTime)
+      && next.arrivalTime >= old.startTime
+      && next.arrivalTime <= old.endTime
+      && next.diff(old).affectedKeys().hasOnly([
+        'providerId',
+        'arrivalTime',
+        'status',
+        'updatedAt'
+      ]);
+  }
+
+  function changeProviderStatus() {
+    let old = resource.data;
+    let next = request.resource.data;
+
+    return hasRole('provider')
+      && old.providerId == request.auth.uid
+      && (
+        (
+          old.status == 'accepted'
+          && next.status == 'in_progress'
+        )
+        ||
+        (
+          old.status == 'in_progress'
+          && next.status == 'completed'
+        )
+      )
+      && next.diff(old).affectedKeys().hasOnly([
+        'status', 'updatedAt'
+      ]);
+  }
+
+  function cancelOrder() {
+    let old = resource.data;
+    let next = request.resource.data;
+
+    return hasRole('customer')
+      && old.customerId == request.auth.uid
+      && old.status in ['pending', 'accepted']
+      && next.status == 'cancelled'
+      && next.cancellationReason is string
+      && next.cancellationReason.size() > 0
+      && next.cancellationReason.size() <= 1000
+      && next.cancelledAt == request.time
+      && next.diff(old).affectedKeys().hasOnly([
+        'status',
+        'cancellationReason',
+        'cancelledAt',
+        'updatedAt'
+      ]);
+  }
+
+  function rateOrder() {
+    let old = resource.data;
+    let next = request.resource.data;
+
+    return hasRole('customer')
+      && old.customerId == request.auth.uid
+      && old.status == 'completed'
+      && old.rating == null
+      && next.rating is int
+      && next.rating >= 1
+      && next.rating <= 10
+      && next.feedbackType is string
+      && next.feedbackType.size() <= 100
+      && next.feedbackComment is string
+      && next.feedbackComment.size() <= 2000
+      && next.ratedAt == request.time
+      && next.diff(old).affectedKeys().hasOnly([
+        'rating',
+        'feedbackType',
+        'feedbackComment',
+        'ratedAt',
+        'updatedAt'
+      ]);
+  }
+
+  allow create: if hasRole('customer')
+    && validNewOrder();
+
+  allow read: if isSignedIn() && (
+    isAdmin()
+    || resource.data.customerId == request.auth.uid
+    || resource.data.providerId == request.auth.uid
+    || (
+      resource.data.status == 'pending'
+      && eligibleProvider(resource.data.serviceId)
+    )
+  );
+
+  allow update: if isSignedIn()
+    && request.resource.data.updatedAt == request.time
+    && (
+      acceptOrder()
+      || changeProviderStatus()
+      || cancelOrder()
+      || rateOrder()
+    );
+
+  allow delete: if false;
+}
+
+// PRIVATE ORDER DETAILS
+
+match /order_details/{orderId} {
+
+  function orderData() {
+    return get(
+      /databases/$(database)/documents/orders/$(orderId)
+    ).data;
+  }
+
+  function validDetails() {
+    let data = request.resource.data;
+
+    return data.keys().hasAll([
+      'customerId', 'address', 'phone', 'note'
+    ])
+    && data.keys().hasOnly([
+      'customerId', 'address', 'phone', 'note'
+    ])
+    && data.customerId == request.auth.uid
+    && data.address is string
+    && data.address.size() > 0
+    && data.address.size() <= 500
+    && data.phone is string
+    && data.phone.size() > 0
+    && data.phone.size() <= 30
+    && data.note is string
+    && data.note.size() <= 2000
+    && !exists(
+      /databases/$(database)/documents/orders/$(orderId)
+    )
+    && getAfter(
+      /databases/$(database)/documents/orders/$(orderId)
+    ).data.customerId == request.auth.uid;
+  }
+
+  allow create: if hasRole('customer')
+    && validDetails();
+
+  allow read: if isSignedIn() && (
+    isAdmin()
+    || resource.data.customerId == request.auth.uid
+    || (
+      hasRole('provider')
+      && orderData().providerId == request.auth.uid
+    )
+  );
+
+  allow update, delete: if false;
+}
+
+    // Бусад collection хамгаалалттай
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

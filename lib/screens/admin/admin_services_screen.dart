@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/service_item.dart';
 import '../../data/mock_services.dart';
 import '../../services/service_repository.dart';
+import 'admin_pricing_screen.dart';
 
 class AdminServicesScreen extends StatefulWidget {
   const AdminServicesScreen({super.key});
@@ -68,6 +69,21 @@ class _AdminServicesScreenState extends State<AdminServicesScreen> {
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
         elevation: 0,
+        actions: [
+          IconButton(
+            tooltip: 'Үнийн тохиргоо',
+            icon: const Icon(
+              Icons.price_change_outlined,
+              color: Color(0xFF078FD3),
+            ),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AdminPricingScreen()),
+              );
+            },
+          ),
+        ],
       ),
       body: AnimatedBuilder(
         animation: MockServices.instance,
