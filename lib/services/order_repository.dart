@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/order_model.dart';
 import '../models/service_tariff.dart';
+import 'notification_repository.dart';
 
 class OrderRepository {
   OrderRepository._();
@@ -254,12 +255,36 @@ class OrderRepository {
         throw StateError('Захиалгыг өөр үйлчилгээ үзүүлэгч авсан байна.');
       }
 
+      final startTime = data['startTime'] as String;
+      final endTime = data['endTime'] as String;
+
+      if (!RegExp(r'^([01][0-9]|2[0-3]):[0-5][0-9]$').hasMatch(arrivalTime)) {
+        throw ArgumentError('Ирэх цагийн формат буруу байна.');
+      }
+
+      if (arrivalTime.compareTo(startTime) < 0 ||
+          arrivalTime.compareTo(endTime) > 0) {
+        throw ArgumentError('Ирэх цаг захиалгын хугацаанд багтах ёстой.');
+      }
+
+      // Захиалгын төлөвийг шинэчлэх
       transaction.update(ref, {
         'providerId': uid,
         'arrivalTime': arrivalTime,
         'status': 'accepted',
         'updatedAt': FieldValue.serverTimestamp(),
       });
+
+      // CUSTOMER-д мэдэгдэл үүсгэх
+      NotificationRepository.instance.addOrderNotification(
+        transaction: transaction,
+        recipientId: data['customerId'] as String,
+        orderId: orderId,
+        event: 'accepted',
+        title: 'Захиалга хүлээн авлаа',
+        message: 'Үйлчилгээ үзүүлэгч таны захиалгыг хүлээн авлаа.',
+        role: 'customer',
+      );
     });
   }
 
@@ -306,10 +331,26 @@ class OrderRepository {
         throw StateError('Захиалгын төлөв тохирохгүй байна.');
       }
 
+      // Захиалгын төлөв шинэчлэх
       transaction.update(ref, {
         'status': newStatus,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+
+      final completed = newStatus == 'completed';
+
+      // CUSTOMER-д мэдэгдэл үүсгэх
+      NotificationRepository.instance.addOrderNotification(
+        transaction: transaction,
+        recipientId: data['customerId'] as String,
+        orderId: orderId,
+        event: newStatus,
+        title: completed ? 'Үйлчилгээ дууслаа' : 'Үйлчилгээ эхэллээ',
+        message: completed
+            ? 'Таны захиалсан үйлчилгээ дууслаа.'
+            : 'Үйлчилгээ үзүүлэгч ажлаа эхлүүллээ.',
+        role: 'customer',
+      );
     });
   }
 
@@ -341,12 +382,28 @@ class OrderRepository {
         throw StateError('Захиалгыг цуцлах боломжгүй.');
       }
 
+      // Захиалгыг цуцлах
       transaction.update(ref, {
         'status': 'cancelled',
         'cancellationReason': reason.trim(),
         'cancelledAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
+
+      final providerId = data['providerId'];
+
+      // PROVIDER-д мэдэгдэл үүсгэх
+      if (providerId is String && providerId.isNotEmpty) {
+        NotificationRepository.instance.addOrderNotification(
+          transaction: transaction,
+          recipientId: providerId,
+          orderId: orderId,
+          event: 'cancelled',
+          title: 'Захиалга цуцлагдлаа',
+          message: 'Хэрэглэгч захиалгаа цуцалсан байна.',
+          role: 'provider',
+        );
+      }
     });
   }
 
@@ -380,6 +437,7 @@ class OrderRepository {
         throw StateError('Үнэлгээ өгөх боломжгүй байна.');
       }
 
+      // Үнэлгээ хадгалах
       transaction.update(ref, {
         'rating': rating,
         'feedbackType': feedbackType,
@@ -387,6 +445,21 @@ class OrderRepository {
         'ratedAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
+
+      final providerId = data['providerId'];
+
+      // PROVIDER-д мэдэгдэл үүсгэх
+      if (providerId is String && providerId.isNotEmpty) {
+        NotificationRepository.instance.addOrderNotification(
+          transaction: transaction,
+          recipientId: providerId,
+          orderId: orderId,
+          event: 'rated',
+          title: 'Шинэ үнэлгээ ирлээ',
+          message: 'Хэрэглэгч таны үйлчилгээнд үнэлгээ өглөө.',
+          role: 'provider',
+        );
+      }
     });
   }
 

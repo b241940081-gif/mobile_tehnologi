@@ -1,4 +1,4 @@
-import 'package:firebase_auth/firebase_auth.dart';
+﻿import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -177,14 +177,6 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
   }
 
   // Түр туршилтын мэдэгдэл: Алхам 17.4-д энэ товчийг авна.
-  void addTestNotification() {
-    MockNotifications.instance.add(
-      role: NotificationRole.provider,
-      title: 'Шинэ захиалга ирлээ',
-      message: 'Ус хүргэлтийн шинэ захиалга бүртгэгдлээ.',
-      orderId: 'TG-1001',
-    );
-  }
 
   Future<void> logout() async {
     try {

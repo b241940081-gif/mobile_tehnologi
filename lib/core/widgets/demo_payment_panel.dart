@@ -1,4 +1,5 @@
 import '../../models/service_tariff.dart';
+import '../../services/notification_repository.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -31,6 +32,7 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
     (_) => ",",
   );
 
+  // Үйлчилгээний нэр болон хэмжих нэгж авах
   String itemTitle(dynamic id) {
     for (final tariff in defaultTariffs) {
       for (final item in tariff.items) {
@@ -39,9 +41,11 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
         }
       }
     }
+
     return id.toString();
   }
 
+  // CUSTOMER: Туршилтын төлбөр төлөх
   Future<void> pay(int shownAmount) async {
     if (busy) return;
 
@@ -74,6 +78,7 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
       await FirebaseFirestore.instance.runTransaction<void>((tx) async {
         final data = (await tx.get(ref)).data();
 
+        // Төлбөрийн нөхцөл шалгах
         if (data == null ||
             data['customerId'] != FirebaseAuth.instance.currentUser?.uid ||
             data['status'] != 'completed' ||
@@ -82,13 +87,30 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
           throw StateError('Төлбөрийн нөхцөл өөрчлөгдсөн.');
         }
 
+        // Давхар төлбөрөөс хамгаалах
         if (data['demoPaidAt'] != null) return;
 
+        // Төлбөрийн мэдээлэл шинэчлэх
         tx.update(ref, {
           'demoPaidAt': FieldValue.serverTimestamp(),
           'demoPaymentAmount': shownAmount,
           'updatedAt': FieldValue.serverTimestamp(),
         });
+
+        // PROVIDER-д төлбөрийн мэдэгдэл үүсгэх
+        final providerId = data['providerId'];
+
+        if (providerId is String && providerId.isNotEmpty) {
+          NotificationRepository.instance.addOrderNotification(
+            transaction: tx,
+            recipientId: providerId,
+            orderId: widget.orderId,
+            event: 'paid',
+            title: 'Төлбөр баталгаажлаа',
+            message: 'Туршилтын төлбөр амжилттай бүртгэгдлээ.',
+            role: 'provider',
+          );
+        }
       });
 
       if (mounted) {
@@ -98,7 +120,9 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
           ),
         );
       }
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Demo payment error: $error');
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -277,7 +301,7 @@ class _DemoPaymentPanelState extends State<DemoPaymentPanel> {
               style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
             ),
 
-            // Зөвхөн Customer төлбөр төлөх боломжтой
+            // Зөвхөн CUSTOMER төлбөр төлөх боломжтой
             if (canPay) ...[
               const SizedBox(height: 12),
 

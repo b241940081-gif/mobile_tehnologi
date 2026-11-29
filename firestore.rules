@@ -85,7 +85,129 @@ service cloud.firestore {
 
       allow delete: if false;
     }
-    match /service_prices/{serviceId} {
+match /users/{userId}/notifications/{notificationId} {
+
+  function validNotification() {
+    let n = request.resource.data;
+    let before = get(
+      /databases/$(database)/documents/orders/$(n.orderId)
+    ).data;
+    let after = getAfter(
+      /databases/$(database)/documents/orders/$(n.orderId)
+    ).data;
+
+    return n.keys().hasAll([
+        'orderId',
+        'event',
+        'title',
+        'message',
+        'role',
+        'isRead',
+        'createdAt'
+      ])
+      && n.keys().hasOnly([
+        'orderId',
+        'event',
+        'title',
+        'message',
+        'role',
+        'isRead',
+        'createdAt'
+      ])
+      && n.orderId is string
+      && n.event is string
+      && notificationId == n.orderId + '_' + n.event
+      && n.isRead == false
+      && n.createdAt == request.time
+      && after.updatedAt == request.time
+      && (
+        (
+          n.role == 'customer'
+          && userId == after.customerId
+          && request.auth.uid == after.providerId
+          && (
+            (
+              n.event == 'accepted'
+              && before.status == 'pending'
+              && after.status == 'accepted'
+              && n.title == 'Захиалга хүлээн авлаа'
+              && n.message == 'Үйлчилгээ үзүүлэгч таны захиалгыг хүлээн авлаа.'
+            )
+            ||
+            (
+              n.event == 'in_progress'
+              && before.status == 'accepted'
+              && after.status == 'in_progress'
+              && n.title == 'Үйлчилгээ эхэллээ'
+              && n.message == 'Үйлчилгээ үзүүлэгч ажлаа эхлүүллээ.'
+            )
+            ||
+            (
+              n.event == 'completed'
+              && before.status == 'in_progress'
+              && after.status == 'completed'
+              && n.title == 'Үйлчилгээ дууслаа'
+              && n.message == 'Таны захиалсан үйлчилгээ дууслаа.'
+            )
+          )
+        )
+        ||
+        (
+          n.role == 'provider'
+          && userId == after.providerId
+          && request.auth.uid == after.customerId
+          && (
+            (
+              n.event == 'cancelled'
+              && before.status == 'accepted'
+              && after.status == 'cancelled'
+              && n.title == 'Захиалга цуцлагдлаа'
+              && n.message == 'Хэрэглэгч захиалгаа цуцалсан байна.'
+            )
+            ||
+            (
+              n.event == 'rated'
+              && before.status == 'completed'
+              && after.status == 'completed'
+              && before.get('rating', null) == null
+              && after.rating is int
+              && after.rating >= 1
+              && after.rating <= 10
+              && after.ratedAt == request.time
+              && n.title == 'Шинэ үнэлгээ ирлээ'
+              && n.message == 'Хэрэглэгч таны үйлчилгээнд үнэлгээ өглөө.'
+            )
+            ||
+            (
+              n.event == 'paid'
+              && before.status == 'completed'
+              && after.status == 'completed'
+              && before.get('demoPaidAt', null) == null
+              && after.demoPaidAt == request.time
+              && after.demoPaymentAmount == after.totalPrice
+              && n.title == 'Төлбөр баталгаажлаа'
+              && n.message == 'Туршилтын төлбөр амжилттай бүртгэгдлээ.'
+            )
+          )
+        )
+      );
+  }
+
+  allow read: if request.auth != null
+    && request.auth.uid == userId;
+
+  allow create: if request.auth != null
+    && validNotification();
+
+  allow update: if request.auth != null
+    && request.auth.uid == userId
+    && request.resource.data.diff(resource.data)
+        .affectedKeys().hasOnly(['isRead'])
+    && request.resource.data.isRead == true;
+
+  allow delete: if false;
+}
+match /service_prices/{serviceId} {
 
   function validPrice() {
     let data = request.resource.data;

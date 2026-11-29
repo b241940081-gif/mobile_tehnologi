@@ -1,11 +1,13 @@
-import 'dart:convert';
+import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+
+import '../services/notification_repository.dart';
 
 enum NotificationRole { customer, provider }
 
-// Мэдэгдлийн модель
 class AppNotification {
   final String id;
   final NotificationRole role;
@@ -26,110 +28,117 @@ class AppNotification {
     this.isRead = false,
   });
 
-  // Мэдэгдлийг JSON болгон хувиргах
-  Map<String, dynamic> toJson() {
-    return {
-      'id': id,
-      'role': role.name,
-      'title': title,
-      'message': message,
-      'createdAt': createdAt.toIso8601String(),
-      'orderId': orderId,
-      'isRead': isRead,
-    };
-  }
-
-  // JSON өгөгдлөөс мэдэгдэл сэргээх
-  factory AppNotification.fromJson(Map<String, dynamic> json) {
-    final roleName = json['role'] as String?;
-
-    final restoredRole = NotificationRole.values.firstWhere(
-      (role) => role.name == roleName,
-      orElse: () => NotificationRole.customer,
-    );
+  factory AppNotification.fromFirestore(
+    QueryDocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final data = doc.data();
+    final timestamp = data['createdAt'];
 
     return AppNotification(
-      id: json['id'] as String,
-      role: restoredRole,
-      title: json['title'] as String,
-      message: json['message'] as String,
-      createdAt: DateTime.parse(json['createdAt'] as String),
-      orderId: json['orderId'] as String?,
-      isRead: json['isRead'] as bool? ?? false,
+      id: doc.id,
+      role: data['role'] == 'provider'
+          ? NotificationRole.provider
+          : NotificationRole.customer,
+      title: data['title'] as String? ?? '',
+      message: data['message'] as String? ?? '',
+      orderId: data['orderId'] as String?,
+      createdAt: timestamp is Timestamp ? timestamp.toDate() : DateTime.now(),
+      isRead: data['isRead'] == true,
     );
   }
 }
 
-// Мэдэгдлийн өгөгдөл болон үйлдлүүд
 class MockNotifications extends ChangeNotifier {
   MockNotifications._();
 
   static final MockNotifications instance = MockNotifications._();
 
-  static const String _storageKey = 'tusgo_notifications_v1';
+  final NotificationRepository _repository = NotificationRepository.instance;
+
+  final FirebaseAuth _auth = FirebaseAuth.instance;
 
   final List<AppNotification> _notifications = [];
 
-  // Хадгалсан мэдэгдлүүдийг сэргээх
+  StreamSubscription<User?>? _authSubscription;
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
+  _notificationSubscription;
+
+  int _session = 0;
+
+  bool isLoading = false;
+
+  String? error;
+
+  // Firebase Authentication болон мэдэгдлийг холбох
   Future<void> loadNotifications() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedData = prefs.getString(_storageKey);
+    if (_authSubscription != null) return;
 
-      if (savedData == null) {
-        return;
-      }
-
-      final decoded = jsonDecode(savedData) as List<dynamic>;
-
-      final restoredNotifications = decoded.map((item) {
-        return AppNotification.fromJson(Map<String, dynamic>.from(item as Map));
-      }).toList();
-
-      _notifications
-        ..clear()
-        ..addAll(restoredNotifications);
-
-      notifyListeners();
-    } catch (error) {
-      debugPrint('Мэдэгдэл сэргээхэд алдаа гарлаа: $error');
-    }
+    _authSubscription = _auth.authStateChanges().listen((user) {
+      unawaited(_connect(user));
+    });
   }
 
-  // Мэдэгдлүүдийг Local Storage-д хадгалах
-  Future<void> saveNotifications() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
+  // Хэрэглэгч солигдоход мэдэгдлийг шинэчлэх
+  Future<void> _connect(User? user) async {
+    final session = ++_session;
 
-      final encoded = jsonEncode(
-        _notifications.map((notification) => notification.toJson()).toList(),
-      );
+    final previous = _notificationSubscription;
+    _notificationSubscription = null;
 
-      final success = await prefs.setString(_storageKey, encoded);
+    _notifications.clear();
 
-      if (!success) {
-        debugPrint('Мэдэгдлийг хадгалж чадсангүй.');
-      }
-    } catch (error) {
-      debugPrint('Мэдэгдэл хадгалахад алдаа гарлаа: $error');
-    }
-  }
+    error = null;
+    isLoading = user != null;
 
-  // UI шинэчлэх болон хадгалах
-  void _notifyAndSave() {
     notifyListeners();
-    saveNotifications();
+
+    await previous?.cancel();
+
+    if (session != _session) return;
+
+    if (user == null || _auth.currentUser?.uid != user.uid) {
+      return;
+    }
+
+    // Firestore-оос бодит цагийн горимоор авах
+    _notificationSubscription = _repository.watchNotifications().listen(
+      (snapshot) {
+        if (session != _session || _auth.currentUser?.uid != user.uid) {
+          return;
+        }
+
+        _notifications
+          ..clear()
+          ..addAll(snapshot.docs.map(AppNotification.fromFirestore));
+
+        _notifications.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+        isLoading = false;
+        error = null;
+
+        notifyListeners();
+      },
+      onError: (Object exception) {
+        if (session != _session || _auth.currentUser?.uid != user.uid) {
+          return;
+        }
+
+        isLoading = false;
+        error = 'Мэдэгдэл авах боломжгүй байна.';
+
+        debugPrint('Notification error: $exception');
+
+        notifyListeners();
+      },
+    );
   }
 
-  // Тухайн хэрэглэгчийн мэдэгдлүүд
+  // Тухайн хэрэглэгчийн мэдэгдлийн жагсаалт
   List<AppNotification> forRole(NotificationRole role) {
-    final result = _notifications
+    return _notifications
         .where((notification) => notification.role == role)
         .toList();
-
-    result.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-    return result;
   }
 
   // Уншаагүй мэдэгдлийн тоо
@@ -141,54 +150,56 @@ class MockNotifications extends ChangeNotifier {
         .length;
   }
 
-  // Шинэ мэдэгдэл нэмэх
-  void add({
-    required NotificationRole role,
-    required String title,
-    required String message,
-    String? orderId,
-  }) {
-    final now = DateTime.now();
-
-    _notifications.add(
-      AppNotification(
-        id: now.microsecondsSinceEpoch.toString(),
-        role: role,
-        title: title,
-        message: message,
-        createdAt: now,
-        orderId: orderId,
-      ),
+  // Нэг мэдэгдлийг уншсан болгох
+  Future<void> markAsRead(String id) async {
+    final exists = _notifications.any(
+      (notification) => notification.id == id && !notification.isRead,
     );
 
-    _notifyAndSave();
-  }
+    if (!exists || _auth.currentUser == null) return;
 
-  // Нэг мэдэгдлийг уншсан болгох
-  void markAsRead(String id) {
-    for (final notification in _notifications) {
-      if (notification.id == id && !notification.isRead) {
-        notification.isRead = true;
+    final session = _session;
 
-        _notifyAndSave();
-        return;
-      }
+    try {
+      await _repository.markAsRead(id);
+    } catch (exception) {
+      if (session != _session) return;
+
+      error = 'Мэдэгдлийг шинэчлэх боломжгүй байна.';
+
+      debugPrint('Mark notification error: $exception');
+
+      notifyListeners();
     }
   }
 
   // Бүх мэдэгдлийг уншсан болгох
-  void markAllAsRead(NotificationRole role) {
-    bool changed = false;
+  Future<void> markAllAsRead(NotificationRole role) async {
+    if (_auth.currentUser == null) return;
+    if (unreadCount(role) == 0) return;
 
-    for (final notification in _notifications) {
-      if (notification.role == role && !notification.isRead) {
-        notification.isRead = true;
-        changed = true;
-      }
-    }
+    final session = _session;
 
-    if (changed) {
-      _notifyAndSave();
+    try {
+      await _repository.markAllAsRead();
+    } catch (exception) {
+      if (session != _session) return;
+
+      error = 'Мэдэгдлүүдийг шинэчлэх боломжгүй байна.';
+
+      debugPrint('Mark all notifications error: $exception');
+
+      notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _session++;
+
+    _authSubscription?.cancel();
+    _notificationSubscription?.cancel();
+
+    super.dispose();
   }
 }

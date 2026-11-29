@@ -150,8 +150,22 @@ class _OrderScreenState extends State<OrderScreen> {
       return;
     }
 
-    if (!formKey.currentState!.validate()) return;
+    if (addressController.text.trim().isEmpty) {
+      message('Үйлчилгээ авах хаягаа оруулна уу.');
+      return;
+    }
 
+    if (addressController.text.trim().length > 500) {
+      message('Хаяг хэт урт байна.');
+      return;
+    }
+
+    if (!RegExp(r'^\d{8}$').hasMatch(phoneController.text.trim())) {
+      message('8 оронтой утасны дугаар оруулна уу.');
+      return;
+    }
+
+    if (!formKey.currentState!.validate()) return;
     if (formatTime(startTime).compareTo(formatTime(endTime)) >= 0) {
       message('Дуусах цаг эхлэх цагаас хойш байх ёстой.');
       return;
@@ -176,12 +190,13 @@ class _OrderScreenState extends State<OrderScreen> {
 
       message('Захиалга амжилттай бүртгэгдлээ.');
       Navigator.pop(context);
-    } catch (e) {
-      debugPrint('Order creation error: $e');
+    } catch (error, stackTrace) {
+      debugPrint('ORDER CREATE ERROR: $error');
+      debugPrintStack(stackTrace: stackTrace);
 
       if (!mounted) return;
 
-      message('Захиалга бүртгэхэд алдаа гарлаа.');
+      message('Захиалга бүртгэхэд алдаа: $error');
     } finally {
       if (mounted) {
         setState(() => isSubmitting = false);
