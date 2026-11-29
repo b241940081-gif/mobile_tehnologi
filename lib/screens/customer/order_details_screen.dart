@@ -1,3 +1,5 @@
+import '../../core/widgets/demo_payment_panel.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -148,6 +150,11 @@ class OrderDetailsScreen extends StatelessWidget {
                   _statusCard(),
                   const SizedBox(height: 20),
                   _informationCard(),
+                  DemoPaymentPanel(
+                    key: ValueKey(order.id),
+                    orderId: order.id,
+                    allowPay: true,
+                  ),
                   if (order.status == OrderStatus.cancelled) ...[
                     const SizedBox(height: 20),
                     _cancellationInfo(),

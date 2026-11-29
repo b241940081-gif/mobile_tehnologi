@@ -1,3 +1,5 @@
+import '../../core/widgets/demo_payment_panel.dart';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
@@ -518,6 +520,10 @@ class _ProviderOrdersScreenState extends State<ProviderOrdersScreen> {
                           ),
                       ],
                     ),
+                    DemoPaymentPanel(
+                      key: ValueKey(order.id),
+                      orderId: order.id,
+                    ),
                     const SizedBox(height: 14),
                     Container(
                       width: double.infinity,
@@ -691,6 +697,10 @@ class _ProviderOrdersScreenState extends State<ProviderOrdersScreen> {
                       ),
                       const SizedBox(height: 10),
                       _statusBadge(order.status),
+                      DemoPaymentPanel(
+                        key: ValueKey(order.id),
+                        orderId: order.id,
+                      ),
                       const SizedBox(height: 22),
                       const Text(
                         'Захиалгын мэдээлэл',

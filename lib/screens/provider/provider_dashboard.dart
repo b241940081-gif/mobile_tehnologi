@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 
 import '../../core/widgets/provider_bottom_nav.dart';
+import '../../core/widgets/demo_payment_panel.dart';
 import '../../data/mock_orders.dart';
 import '../../data/mock_provider.dart';
 import '../../data/mock_services.dart';
@@ -642,6 +643,7 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
                 ),
             ],
           ),
+          DemoPaymentPanel(key: ValueKey(order.id), orderId: order.id),
           const SizedBox(height: 8),
           _detailRow(Icons.calendar_month_outlined, formatDate(order.date)),
           _detailRow(

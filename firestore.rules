@@ -384,10 +384,25 @@ match /orders/{orderId} {
     )
   );
 
+  function demoPay() {
+    let old = resource.data;
+    let next = request.resource.data;
+    return hasRole('customer') && old.customerId == request.auth.uid
+      && old.status == 'completed'
+      && old.get('totalPrice', 0) is int && old.get('totalPrice', 0) > 0
+      && old.get('demoPaidAt', null) == null
+      && next.demoPaidAt == request.time
+      && next.demoPaymentAmount == old.totalPrice
+      && next.diff(old).affectedKeys().hasOnly([
+        'demoPaidAt', 'demoPaymentAmount', 'updatedAt'
+      ]);
+  }
+
   allow update: if isSignedIn()
     && request.resource.data.updatedAt == request.time
     && (
-      acceptOrder()
+      demoPay()
+      || acceptOrder()
       || changeProviderStatus()
       || cancelOrder()
       || rateOrder()
