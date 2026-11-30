@@ -1,4 +1,4 @@
-import '../../core/widgets/demo_payment_panel.dart';
+﻿import '../../core/widgets/demo_payment_panel.dart';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +7,7 @@ import '../../data/mock_orders.dart';
 import '../../data/mock_provider.dart';
 import '../../data/mock_services.dart';
 import '../../models/service_item.dart';
+import '../../services/order_tracking_service.dart';
 
 class ProviderOrdersScreen extends StatefulWidget {
   const ProviderOrdersScreen({super.key});
@@ -472,6 +473,19 @@ class _ProviderOrdersScreenState extends State<ProviderOrdersScreen> {
     );
   }
 
+  Future<void> _startTracking(MockOrder order) async {
+    try {
+      await OrderTrackingService.instance.startTracking(order.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Байршил хуваалцаж эхэллээ')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   Widget _orderCard(MockOrder order) {
     final isCancelled = order.status == OrderStatus.cancelled;
     final isInactivePending =
@@ -576,6 +590,27 @@ class _ProviderOrdersScreenState extends State<ProviderOrdersScreen> {
                             fontSize: 12,
                           ),
                         ),
+                      ),
+                    ],
+                    if (order.status == OrderStatus.accepted ||
+                        order.status == OrderStatus.inProgress) ...[
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          icon: const Icon(Icons.gps_fixed),
+                          label: const Text('Байршил хуваалцах'),
+                          onPressed: () => _startTracking(order),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          if (OrderTrackingService.instance.activeOrderId ==
+                              order.id) {
+                            await OrderTrackingService.instance.stopTracking();
+                          }
+                        },
+                        child: const Text('Байршил хуваалцахыг зогсоох'),
                       ),
                     ],
                     const SizedBox(height: 16),

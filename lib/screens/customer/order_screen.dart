@@ -6,11 +6,6 @@ import '../../services/tariff_repository.dart';
 import '../../services/order_repository.dart';
 import '../../data/mock_services.dart';
 
-import 'package:geolocator/geolocator.dart';
-
-import '../../services/location_service.dart';
-import '../../services/smart_matching_service.dart';
-
 class OrderScreen extends StatefulWidget {
   final ServiceItem service;
 
@@ -38,46 +33,15 @@ class _OrderScreenState extends State<OrderScreen> {
   late final Stream<ServiceTariff?> priceStream;
 
   bool isSubmitting = false;
-  bool isUrgent = false;
-  bool isLocating = false;
-  Position? customerLocation;
 
   DateTime selectedDate = DateTime.now();
 
   TimeOfDay startTime = const TimeOfDay(hour: 9, minute: 0);
-
   TimeOfDay endTime = const TimeOfDay(hour: 12, minute: 0);
-
-  Future<void> getCustomerLocation() async {
-    if (isLocating) return;
-
-    setState(() => isLocating = true);
-
-    try {
-      final position = await LocationService.instance.getCurrentLocation();
-
-      if (!mounted) return;
-
-      setState(() {
-        customerLocation = position;
-      });
-
-      message('Таны байршлыг амжилттай тодорхойллоо.');
-    } catch (error) {
-      if (!mounted) return;
-
-      message('Байршил авах боломжгүй: $error');
-    } finally {
-      if (mounted) {
-        setState(() => isLocating = false);
-      }
-    }
-  }
 
   @override
   void initState() {
     super.initState();
-
     priceStream = TariffRepository.instance.watch(widget.service.id);
   }
 
@@ -171,158 +135,9 @@ class _OrderScreenState extends State<OrderScreen> {
     });
   }
 
-  Future<void> searchNearestProviders() async {
-    if (isSubmitting || isLocating) return;
-
-    final location = customerLocation;
-
-    if (location == null) {
-      message('Эхлээд GPS байршлаа тодорхойлно уу.');
-      return;
-    }
-
-    if (!MockServices.instance.isActive(widget.service.id)) {
-      message('Үйлчилгээ идэвхгүй байна.');
-      return;
-    }
-
-    setState(() => isSubmitting = true);
-
-    try {
-      final matching = SmartMatchingService.instance;
-
-      final candidates = await matching.loadCandidates(
-        serviceId: widget.service.id,
-        busyProviderIds: const <String>{},
-      );
-      debugPrint('========== MATCHING DEBUG ==========');
-
-      debugPrint('Service ID: ${widget.service.id}');
-
-      debugPrint('Firebase candidates: ${candidates.length}');
-
-      for (final candidate in candidates) {
-        final distance = LocationService.instance.distanceInKm(
-          startLatitude: location.latitude,
-          startLongitude: location.longitude,
-          endLatitude: candidate.latitude,
-          endLongitude: candidate.longitude,
-        );
-
-        final age = DateTime.now().difference(candidate.updatedAt).inSeconds;
-
-        debugPrint('Available: ${candidate.isAvailable}');
-        debugPrint('Services: ${candidate.serviceIds}');
-        debugPrint('Location age: $age seconds');
-        debugPrint('Distance: ${distance.toStringAsFixed(2)} km');
-      }
-
-      debugPrint('====================================');
-      final results = matching.findProviders(
-        serviceId: widget.service.id,
-        customerLatitude: location.latitude,
-        customerLongitude: location.longitude,
-        candidates: candidates,
-      );
-
-      if (!mounted) return;
-
-      if (results.isEmpty) {
-        message('10 км дотор тохирох үйлчилгээ үзүүлэгч олдсонгүй.');
-        return;
-      }
-
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) {
-          return AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
-            title: const Row(
-              children: [
-                Icon(Icons.bolt_rounded, color: Color(0xFF078FD3)),
-                SizedBox(width: 8),
-                Expanded(child: Text('Smart Matching')),
-              ],
-            ),
-            content: SizedBox(
-              width: 400,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '${results.length} боломжит Provider олдлоо.',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 16),
-                    ...results.asMap().entries.map((entry) {
-                      final index = entry.key;
-                      final result = entry.value;
-
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        decoration: BoxDecoration(
-                          color: index == 0
-                              ? const Color(0xFFF0FDF4)
-                              : const Color(0xFFF1F7FC),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: index == 0
-                                ? const Color(0xFF16A34A)
-                                : const Color(0xFF078FD3),
-                            foregroundColor: Colors.white,
-                            child: Text('${index + 1}'),
-                          ),
-                          title: Text('Үйлчилгээ үзүүлэгч ${index + 1}'),
-                          subtitle: Text(
-                            index == 0
-                                ? 'Хамгийн ойр сонголт'
-                                : 'Дараагийн сонголт',
-                          ),
-                          trailing: Text(
-                            '~${result.distanceKm.toStringAsFixed(1)} км',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      );
-                    }),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Хаах'),
-              ),
-            ],
-          );
-        },
-      );
-    } catch (error) {
-      debugPrint('SMART MATCHING ERROR: $error');
-
-      if (!mounted) return;
-
-      message('Provider хайхад алдаа гарлаа: $error');
-    } finally {
-      if (mounted) {
-        setState(() => isSubmitting = false);
-      }
-    }
-  }
-
   Future<void> submitOrder(ServiceTariff tariff) async {
     if (isSubmitting) return;
 
-    if (isUrgent) {
-      await searchNearestProviders();
-      return;
-    }
     if (!MockServices.instance.isActive(widget.service.id)) {
       message('Үйлчилгээ одоогоор идэвхгүй байна.');
       return;
@@ -349,6 +164,7 @@ class _OrderScreenState extends State<OrderScreen> {
     }
 
     if (!formKey.currentState!.validate()) return;
+
     if (formatTime(startTime).compareTo(formatTime(endTime)) >= 0) {
       message('Дуусах цаг эхлэх цагаас хойш байх ёстой.');
       return;
@@ -393,12 +209,10 @@ class _OrderScreenState extends State<OrderScreen> {
       stream: priceStream,
       builder: (context, snapshot) {
         final tariff = snapshot.hasError ? null : snapshot.data;
-
         final amount = total(tariff);
 
         return Scaffold(
           backgroundColor: background,
-
           appBar: AppBar(
             backgroundColor: background,
             elevation: 0,
@@ -412,7 +226,6 @@ class _OrderScreenState extends State<OrderScreen> {
               ),
             ),
           ),
-
           body: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
@@ -422,22 +235,6 @@ class _OrderScreenState extends State<OrderScreen> {
                   padding: const EdgeInsets.all(16),
                   children: [
                     serviceHero(),
-                    const SizedBox(height: 24),
-
-                    sectionTitle(
-                      'Захиалгын төрөл',
-                      'Өөрт тохирох захиалгын төрлийг сонгоно уу',
-                      Icons.bolt_rounded,
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    orderTypeSelector(),
-
-                    if (isUrgent) ...[
-                      const SizedBox(height: 20),
-                      gpsLocationCard(),
-                    ],
 
                     const SizedBox(height: 24),
 
@@ -461,17 +258,11 @@ class _OrderScreenState extends State<OrderScreen> {
 
                     const SizedBox(height: 24),
 
-                    if (!isUrgent) ...[
-                      sectionTitle(
-                        'Өдөр, цаг сонгох',
-                        'Үйлчилгээ авах боломжтой хугацаа',
-                        Icons.calendar_month_outlined,
-                      ),
-
-                      const SizedBox(height: 14),
-
-                      scheduleCard(),
-                    ],
+                    sectionTitle(
+                      'Өдөр, цаг сонгох',
+                      'Үйлчилгээ авах боломжтой хугацаа',
+                      Icons.calendar_month_outlined,
+                    ),
 
                     const SizedBox(height: 14),
 
@@ -499,7 +290,6 @@ class _OrderScreenState extends State<OrderScreen> {
               ),
             ),
           ),
-
           bottomNavigationBar: bottomBar(tariff, amount),
         );
       },
@@ -933,9 +723,11 @@ class _OrderScreenState extends State<OrderScreen> {
               if (value == null || value.trim().isEmpty) {
                 return 'Хаягаа оруулна уу.';
               }
+
               if (value.trim().length > 500) {
                 return 'Хаяг хэт урт байна.';
               }
+
               return null;
             },
           ),
@@ -955,6 +747,7 @@ class _OrderScreenState extends State<OrderScreen> {
               if (!RegExp(r'^\d{8}$').hasMatch(value?.trim() ?? '')) {
                 return '8 оронтой утасны дугаар оруулна уу.';
               }
+
               return null;
             },
           ),
@@ -1167,9 +960,9 @@ class _OrderScreenState extends State<OrderScreen> {
                                   strokeWidth: 2,
                                 ),
                               )
-                            : Text(
-                                isUrgent ? 'Provider хайх →' : 'Захиалах →',
-                                style: const TextStyle(
+                            : const Text(
+                                'Захиалах →',
+                                style: TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w800,
                                 ),
@@ -1182,186 +975,6 @@ class _OrderScreenState extends State<OrderScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget orderTypeSelector() {
-    return Row(
-      children: [
-        Expanded(
-          child: orderTypeCard(
-            urgent: true,
-            title: 'Яаралтай захиалга',
-            subtitle: 'Ойр байгаа Provider хайх',
-            icon: Icons.bolt_rounded,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: orderTypeCard(
-            urgent: false,
-            title: 'Цаг товлох',
-            subtitle: 'Өдөр, цаг сонгох',
-            icon: Icons.calendar_month_rounded,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget orderTypeCard({
-    required bool urgent,
-    required String title,
-    required String subtitle,
-    required IconData icon,
-  }) {
-    final selected = isUrgent == urgent;
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(18),
-      onTap: isSubmitting
-          ? null
-          : () {
-              setState(() {
-                isUrgent = urgent;
-              });
-            },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: selected ? blue.withValues(alpha: 0.08) : Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: selected ? blue : border,
-            width: selected ? 2 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: selected ? blue : muted, size: 30),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              style: const TextStyle(
-                color: navy,
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 5),
-            Text(subtitle, style: const TextStyle(color: muted, fontSize: 12)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget gpsLocationCard() {
-    final location = customerLocation;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.location_on_rounded, color: blue),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Үйлчилгээ авах байршил',
-                  style: TextStyle(
-                    color: navy,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Таны байршлыг ашиглан хамгийн ойр '
-            'үйлчилгээ үзүүлэгчийг хайна.',
-            style: TextStyle(color: muted),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: isLocating || isSubmitting
-                  ? null
-                  : getCustomerLocation,
-              icon: isLocating
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.my_location_rounded),
-              label: Text(
-                isLocating
-                    ? 'Байршил тодорхойлж байна...'
-                    : location == null
-                    ? 'Миний байршлыг авах'
-                    : 'Байршил шинэчлэх',
-              ),
-            ),
-          ),
-          if (location != null) ...[
-            const SizedBox(height: 16),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.check_circle, color: Colors.green),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Байршил амжилттай тодорхойлогдлоо',
-                          style: TextStyle(
-                            color: Colors.green,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Latitude: '
-                    '${location.latitude.toStringAsFixed(6)}',
-                  ),
-                  Text(
-                    'Longitude: '
-                    '${location.longitude.toStringAsFixed(6)}',
-                  ),
-                  Text(
-                    'Нарийвчлал: '
-                    '${location.accuracy.toStringAsFixed(0)} м',
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }

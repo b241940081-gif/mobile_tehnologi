@@ -18,7 +18,7 @@ import 'provider_orders_screen.dart';
 import '../../data/mock_notifications.dart';
 import '../notifications/notifications_screen.dart';
 import '../../services/auth_service.dart';
-import '../../services/provider_location_service.dart';
+import '../../services/order_tracking_service.dart';
 
 class ProviderDashboard extends StatefulWidget {
   const ProviderDashboard({super.key});
@@ -163,7 +163,12 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
     }
 
     try {
+      final finishing = order.status == OrderStatus.inProgress;
       await MockOrders.instance.advanceOrder(order);
+      if (finishing &&
+          OrderTrackingService.instance.activeOrderId == order.id) {
+        await OrderTrackingService.instance.stopTracking();
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -181,10 +186,7 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
 
   Future<void> logout() async {
     try {
-      if (ProviderLocationService.instance.matchingEnabled) {
-        await ProviderLocationService.instance.setMatchingEnabled(false);
-      }
-
+      await OrderTrackingService.instance.stopTracking();
       await AuthService.instance.logout();
       if (!mounted) return;
 
@@ -287,138 +289,6 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
     );
   }
 
-  Widget _smartMatchingCard() {
-    final matching = ProviderLocationService.instance;
-    final provider = MockProvider.instance;
-
-    return AnimatedBuilder(
-      animation: Listenable.merge([matching, provider]),
-      builder: (context, _) {
-        final enabled = matching.matchingEnabled;
-
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: enabled
-                  ? const Color(0xFF86EFAC)
-                  : const Color(0xFFDCEAF5),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: enabled
-                          ? const Color(0xFFDCFCE7)
-                          : const Color(0xFFE0F2FE),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(
-                      Icons.bolt_rounded,
-                      color: enabled
-                          ? const Color(0xFF16A34A)
-                          : const Color(0xFF078FD3),
-                      size: 28,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Smart Matching',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF183451),
-                          ),
-                        ),
-                        SizedBox(height: 4),
-                        Text(
-                          'Яаралтай захиалга хүлээн авах',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF64748B),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Switch(
-                    value: enabled,
-                    activeThumbColor: const Color(0xFF16A34A),
-                    onChanged: matching.isChanging || !provider.isReady
-                        ? null
-                        : (value) async {
-                            try {
-                              await matching.setMatchingEnabled(value);
-                            } catch (e) {
-                              if (!context.mounted) return;
-
-                              ScaffoldMessenger.of(context)
-                                  .showSnackBar(SnackBar(content: Text('$e')));
-                            }
-                          },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                'Идэвхжүүлснээр таны ойролцоо байршлыг '
-                'яаралтай захиалга тохируулахад ашиглана.',
-                style: TextStyle(
-                  color: Color(0xFF64748B),
-                  fontSize: 12,
-                  height: 1.5,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Icon(
-                    Icons.circle,
-                    size: 10,
-                    color: enabled ? const Color(0xFF16A34A) : Colors.grey,
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      !enabled
-                          ? 'Идэвхгүй'
-                          : !provider.isAvailable
-                          ? 'Түр зогссон'
-                          : 'Matching горим идэвхтэй',
-                      style: TextStyle(
-                        color: enabled ? const Color(0xFF16A34A) : Colors.grey,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (matching.error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  matching.error!,
-                  style: const TextStyle(color: Colors.red, fontSize: 12),
-                ),
-              ],
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   Widget _dashboardBody() {
     return AnimatedBuilder(
       animation: Listenable.merge([
@@ -478,9 +348,6 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
               children: [
                 _heroBanner(),
 
-                const SizedBox(height: 16),
-
-                _smartMatchingCard(),
                 const SizedBox(height: 20),
                 Row(
                   children: [
@@ -861,7 +728,32 @@ class _ProviderDashboardState extends State<ProviderDashboard> {
                 style: TextStyle(color: Color(0xFFB91C1C)),
               ),
             ),
-
+          if (order.status == OrderStatus.accepted ||
+              order.status == OrderStatus.inProgress) ...[
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.gps_fixed),
+                label: const Text('Байршил хуваалцах'),
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  try {
+                    await OrderTrackingService.instance.startTracking(order.id);
+                    if (!messenger.mounted) return;
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text('Байршил хуваалцаж эхэллээ'),
+                      ),
+                    );
+                  } catch (e) {
+                    if (!messenger.mounted) return;
+                    messenger.showSnackBar(SnackBar(content: Text('$e')));
+                  }
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           // Өмнө нь хүлээн авсан ажлыг үргэлжлүүлнэ
           if (order.status == OrderStatus.accepted)
             SizedBox(

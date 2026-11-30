@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/mock_orders.dart';
 import 'rating_screen.dart';
+import 'live_tracking_screen.dart';
 
 class OrderDetailsScreen extends StatelessWidget {
   final MockOrder order;
@@ -150,6 +151,20 @@ class OrderDetailsScreen extends StatelessWidget {
                   _statusCard(),
                   const SizedBox(height: 20),
                   _informationCard(),
+                  if (order.status == OrderStatus.accepted ||
+                      order.status == OrderStatus.inProgress) ...[
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.location_on),
+                      label: const Text('Үйлчилгээ үзүүлэгчийн байршил'),
+                      onPressed: () => Navigator.push<void>(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => LiveTrackingScreen(orderId: order.id),
+                        ),
+                      ),
+                    ),
+                  ],
                   DemoPaymentPanel(
                     key: ValueKey(order.id),
                     orderId: order.id,

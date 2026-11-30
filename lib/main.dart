@@ -11,7 +11,6 @@ import 'data/mock_provider.dart';
 import 'data/mock_services.dart';
 
 import 'screens/auth/auth_gate.dart';
-import 'services/provider_location_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,7 +28,6 @@ Future<void> main() async {
 
   // Provider-ийн мэдээллийг сэргээх
   await MockProvider.instance.loadProvider();
-  ProviderLocationService.instance.initialize();
 
   // Firestore үйлчилгээний Realtime listener
   MockServices.instance.initialize();

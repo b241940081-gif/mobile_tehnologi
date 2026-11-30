@@ -450,6 +450,16 @@ allow read: if isOwner(providerId)
       allow delete: if false;
     }
 
+match /urgent_offers/{offerId} {
+
+  allow read: if isSignedIn() && (
+    resource.data.customerId == request.auth.uid ||
+    resource.data.providerId == request.auth.uid ||
+    isAdmin()
+  );
+
+  allow create, update, delete: if false;
+}
 // ORDER HELPERS
 
 function hasRole(role) {
@@ -679,6 +689,52 @@ match /orders/{orderId} {
       || cancelOrder()
       || rateOrder()
     );
+
+  allow delete: if false;
+}
+match /order_tracking/{orderId} {
+
+  function trackingOrder() {
+    return get(
+      /databases/$(database)/documents/orders/$(orderId)
+    ).data;
+  }
+
+  function activeTracking() {
+    return trackingOrder().status in [
+      'accepted',
+      'in_progress'
+    ];
+  }
+
+  allow read: if isSignedIn()
+    && activeTracking()
+    && (
+      trackingOrder().customerId == request.auth.uid
+      || trackingOrder().providerId == request.auth.uid
+    );
+
+  allow create, update: if isSignedIn()
+    && hasRole('provider')
+    && activeTracking()
+    && trackingOrder().providerId == request.auth.uid
+    && request.resource.data.keys().hasAll([
+      'latitude',
+      'longitude',
+      'updatedAt'
+    ])
+    && request.resource.data.keys().hasOnly([
+      'latitude',
+      'longitude',
+      'updatedAt'
+    ])
+    && request.resource.data.latitude is number
+    && request.resource.data.latitude >= -90
+    && request.resource.data.latitude <= 90
+    && request.resource.data.longitude is number
+    && request.resource.data.longitude >= -180
+    && request.resource.data.longitude <= 180
+    && request.resource.data.updatedAt == request.time;
 
   allow delete: if false;
 }
